@@ -199,6 +199,32 @@ $action = New-ScheduledTaskAction -Execute "PowerShell.exe" -Argument "-NoExit -
 Register-ScheduledTask -TaskName "Weekly Bourso CLI Task" -Trigger $trigger -Action $action
 ```
 
+## Account & investments API
+
+`bourso-api` retrieves your accounts and, for each PEA / PEA-PME / CTO account, its holdings, and writes them as JSON.
+
+```sh
+# Log in (uses ~/.bourso/settings.json, asks for the password, completes MFA in the terminal), write JSON, exit
+cargo run --bin bourso-api -- sync --out data
+
+# Same, then serve on 127.0.0.1:8080 (localhost only: it exposes your bank data)
+cargo run --bin bourso-api -- serve --out data --addr 127.0.0.1:8080
+```
+
+Files written to `--out`:
+- `accounts.json`: every account
+- `investments/pea.json`, `investments/pea-pme.json`, `investments/cto.json`: holdings per account type (`other.json` for trading accounts whose type can't be identified)
+- `consolidated.json`: accounts + investments + generation timestamp
+- `portfolio.json`: flat summary for analysis tools and LLMs. EUR amounts, percentages as plain numbers, position weights, and net worth. Same data as `GET /portfolio`.
+
+HTTP endpoints (`serve`):
+- `GET /health`
+- `GET /portfolio`: the LLM-oriented summary
+- `GET /accounts`
+- `GET /investments`
+- `GET /investments/{pea|pea-pme|cto|other}`
+- `POST /sync`: re-fetch from BoursoBank and rewrite the files
+
 ## Contributors
 - [azerpas](https://github.com/azerpas)
 - [Mathious6](https://github.com/Mathious6)

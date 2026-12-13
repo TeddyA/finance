@@ -18,6 +18,101 @@ pub mod validate;
 
 use settings::{get_settings, save_settings, Settings};
 
+/// Open a session and log in, completing the MFA prompt in the terminal if needed.
+#[cfg(not(tarpaulin_include))]
+pub async fn login(customer_id: &str, password: &str) -> Result<BoursoWebClient> {
+    let mut web_client: BoursoWebClient = get_client();
+    web_client.init_session().await?;
+    match web_client.login(&customer_id, &password).await {
+        Ok(_) => {
+            info!("Login successful ✅");
+        }
+        Err(e) => match e.downcast_ref() {
+            Some(bourso_api::client::error::ClientError::MfaRequired) => {
+                warn!("An MFA is required.");
+
+                let (otp_id, form_state, token, mfa_type) = match web_client.request_mfa().await {
+                    Ok(mfa_info) => mfa_info,
+                    Err(e) => {
+                        debug!("{:#?}", e);
+                        return Err(e);
+                    }
+                };
+                info!("To validate your identity, please open the BoursoBank app and validate the login request.");
+
+                // Loop until MFA is ready, timeout after 5 minutes
+                let mut wait_time = 0;
+                let wait_interval = 5;
+                let max_wait_time = 300;
+                loop {
+                    info!(
+                        "Checking MFA status... (waited {}s/{})",
+                        wait_time, max_wait_time
+                    );
+                    match web_client
+                        .check_mfa(
+                            mfa_type.clone(),
+                            otp_id.clone(),
+                            form_state.clone(),
+                            token.clone(),
+                        )
+                        .await
+                    {
+                        Ok(mfa_validated) => {
+                            if mfa_validated {
+                                break;
+                            }
+
+                            if wait_time >= max_wait_time {
+                                return Err(anyhow::anyhow!(
+                                    "MFA validation timed out after {} seconds",
+                                    max_wait_time
+                                ));
+                            }
+
+                            wait_time += wait_interval;
+                            tokio::time::sleep(std::time::Duration::from_secs(wait_interval)).await;
+                        }
+                        Err(e) => match e.downcast_ref() {
+                            Some(bourso_api::client::error::ClientError::QRCodeRequired(code)) => {
+                                match qrcode::generate_qr_code(code) {
+                                    Ok(qr) => {
+                                        println!();
+                                        println!("{}", qrcode::render_to_terminal(&qr));
+                                        println!();
+                                    }
+                                    Err(e) => {
+                                        debug!("{:#?}", e);
+                                        return Err(e);
+                                    }
+                                }
+                                info!(
+                                    "Please scan the latest QR code in your BoursoBank app to validate the login request."
+                                );
+                                wait_time += wait_interval;
+                                tokio::time::sleep(std::time::Duration::from_secs(wait_interval))
+                                    .await;
+                            }
+                            _ => {
+                                debug!("{:#?}", e);
+                                return Err(e);
+                            }
+                        },
+                    }
+                }
+
+                info!("MFA successful ✅");
+            }
+            _ => {
+                debug!("{:#?}", e);
+                return Err(e);
+            }
+        },
+    }
+
+    Ok(web_client)
+}
+
 #[cfg(not(tarpaulin_include))]
 pub async fn parse_matches(matches: ArgMatches) -> Result<()> {
     let settings = match matches.get_one::<String>("credentials") {
@@ -147,94 +242,8 @@ pub async fn parse_matches(matches: ArgMatches) -> Result<()> {
             .to_string(),
     };
 
-    let mut web_client: BoursoWebClient = get_client();
-    web_client.init_session().await?;
-    match web_client.login(&customer_id, &password).await {
-        Ok(_) => {
-            info!("Login successful ✅");
-        }
-        Err(e) => match e.downcast_ref() {
-            Some(bourso_api::client::error::ClientError::MfaRequired) => {
-                warn!("An MFA is required.");
-
-                let (otp_id, form_state, token, mfa_type) = match web_client.request_mfa().await {
-                    Ok(mfa_info) => mfa_info,
-                    Err(e) => {
-                        debug!("{:#?}", e);
-                        return Err(e);
-                    }
-                };
-                info!("To validate your identity, please open the BoursoBank app and validate the login request.");
-
-                // Loop until MFA is ready, timeout after 5 minutes
-                let mut wait_time = 0;
-                let wait_interval = 5;
-                let max_wait_time = 300;
-                loop {
-                    info!(
-                        "Checking MFA status... (waited {}s/{})",
-                        wait_time, max_wait_time
-                    );
-                    match web_client
-                        .check_mfa(
-                            mfa_type.clone(),
-                            otp_id.clone(),
-                            form_state.clone(),
-                            token.clone(),
-                        )
-                        .await
-                    {
-                        Ok(mfa_validated) => {
-                            if mfa_validated {
-                                break;
-                            }
-
-                            if wait_time >= max_wait_time {
-                                return Err(anyhow::anyhow!(
-                                    "MFA validation timed out after {} seconds",
-                                    max_wait_time
-                                ));
-                            }
-
-                            wait_time += wait_interval;
-                            tokio::time::sleep(std::time::Duration::from_secs(wait_interval)).await;
-                        }
-                        Err(e) => match e.downcast_ref() {
-                            Some(bourso_api::client::error::ClientError::QRCodeRequired(code)) => {
-                                match qrcode::generate_qr_code(code) {
-                                    Ok(qr) => {
-                                        println!();
-                                        println!("{}", qrcode::render_to_terminal(&qr));
-                                        println!();
-                                    }
-                                    Err(e) => {
-                                        debug!("{:#?}", e);
-                                        return Err(e);
-                                    }
-                                }
-                                info!(
-                                    "Please scan the latest QR code in your BoursoBank app to validate the login request."
-                                );
-                                wait_time += wait_interval;
-                                tokio::time::sleep(std::time::Duration::from_secs(wait_interval))
-                                    .await;
-                            }
-                            _ => {
-                                debug!("{:#?}", e);
-                                return Err(e);
-                            }
-                        },
-                    }
-                }
-
-                info!("MFA successful ✅");
-            }
-            _ => {
-                debug!("{:#?}", e);
-                return Err(e);
-            }
-        },
-    }
+    let web_client = login(&customer_id, &password).await?;
+    let web_client = &web_client;
 
     let accounts: Vec<Account>;
 
