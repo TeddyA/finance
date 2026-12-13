@@ -23,6 +23,10 @@ pub struct Account {
     pub bank_name: String,
     /// The type of account
     pub kind: AccountKind,
+    /// First segment of the account URL on the bank website (e.g. "pea", "cav", "epargne").
+    /// Used to tell PEA / PEA-PME / CTO apart. Empty if the URL did not expose one.
+    #[serde(default)]
+    pub path_kind: String,
 }
 
 /// A bank transaction

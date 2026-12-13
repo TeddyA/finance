@@ -75,11 +75,11 @@ pub struct TradingSummaryItem {
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PositionSummary {
-    /// The symbol of the position ie. 1rTCW8
-    pub symbol: String,
+    /// The symbol of the position ie. 1rTCW8. `None` for unlisted holdings.
+    pub symbol: Option<String>,
     /// The name of the position ie. AMUNDI ETF MSCI WORLD UCITS ETF
     pub label: String,
-    pub permalink: String,
+    pub permalink: Option<String>,
     pub quantity: SummaryValue,
     pub buying_price: SummaryValue,
     pub amount: SummaryValue,
@@ -89,7 +89,7 @@ pub struct PositionSummary {
     pub gain_loss: SummaryValue,
     pub gain_loss_percent: SummaryValue,
     /// YYYY-MM-DD
-    pub last_movement_date: String,
+    pub last_movement_date: Option<String>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -119,4 +119,23 @@ pub struct AccountSummary {
     pub liquidation_amount: SummaryValue,
     /// Cash deposited
     pub contribution: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn position_without_symbol_parses() {
+        // Unlisted holdings come back with null symbol / permalink / last movement date.
+        let json = r#"{"symbol":null,"label":"ASTOR CAPITAL ANGL","permalink":null,
+            "quantity":{"value":1,"decimals":0},"buyingPrice":{"value":1000,"decimals":2,"currency":"EUR"},
+            "amount":{"value":1000,"decimals":2,"currency":"EUR"},"last":{"value":1000,"decimals":2,"currency":"EUR"},
+            "var":{"value":0,"decimals":2},"gainLoss":{"value":0,"decimals":2,"currency":"EUR"},
+            "gainLossPercent":{"value":0,"decimals":2},"lastMovementDate":null}"#;
+        let pos: PositionSummary = serde_json::from_str(json).unwrap();
+        assert_eq!(pos.symbol, None);
+        assert_eq!(pos.label, "ASTOR CAPITAL ANGL");
+        assert_eq!(pos.last_movement_date, None);
+    }
 }

@@ -92,6 +92,10 @@ fn extract_accounts(res: &str, kind: AccountKind) -> Result<Vec<Account>> {
                 .unwrap(),
             bank_name: m.name("bank_name").unwrap().as_str().trim().to_string(),
             kind: kind,
+            path_kind: m
+                .name("path_kind")
+                .map(|p| p.as_str().trim_matches('/').split('/').next().unwrap_or("").to_lowercase())
+                .unwrap_or_default(),
         })
         .collect::<Vec<Account>>();
 
@@ -125,6 +129,7 @@ mod tests {
         let accounts = extract_accounts(ACCOUNTS_RES, AccountKind::Trading).unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].name, "PEA DOE");
+        assert_eq!(accounts[0].path_kind, "pea");
         let accounts = extract_accounts(ACCOUNTS_RES, AccountKind::Loans).unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0].name, "Prêt personnel");
