@@ -87,6 +87,15 @@ What the last step changed: positions without a signal are sent as `ref, ticker,
 - **Quality trade-off at low effort:** one numeric misreading was seen (it read `cash_pct: 0.9` as "90% invested"; the field is now `cash_pct_of_investments` plus an explicit `invested_pct`). Ideas were otherwise grounded. Numeric claims still need an independent check, which is the critic agent in `docs/MULTI_AGENT.md`.
 - Real usage per run is stored in `runs/<id>/status.json` under `stages.advise.usage`.
 
+## Decisions made after the first build (2026-12-15)
+
+- **Stay on `claude -p` from Python.** No Rust SDK or crate for the model call. A wrapper starts the same CLI and costs the same tokens; the savings came from the call itself. The model call sits behind `advisors.py`, so it can be swapped later. A third-party crate would also sit in the path of holdings data, and SDKs often expect an API key where the CLI works on a Pro login (check Anthropic's terms before using a subscription through other tooling).
+- **Revisit only for the multi-agent version,** and only if it needs real tool calls, parallel agents or exact token accounting. Then use the official Anthropic SDK in Python, or the API directly, with an API key and billing. Porting the whole pipeline to Rust for a single binary is a separate, bigger decision.
+- **Plan usage estimate:** about 4,400 to 5,100 tokens per run, 9,000 to 10,000 a day, 45,000 to 50,000 a week at two runs per trading day. Anthropic does not publish the Pro weekly limit in tokens, so the real share is unknown. Measure it: compare `/usage` before and after a few days of runs, and read `stages.advise.usage` in each run's `status.json`.
+- **Signal output is several short messages** (header plus one per idea), so nothing is folded behind "read more". The owner received and tested this format on 2026-12-15. Feedback on how it looks on the phone is still pending.
+- **Order wording is rejected** by `validate_advice` (buy, sell, trim, reduce, add).
+- **Known wording issue:** the model can name the top risk holdings in a loose order in the header; the numbers come from the payload, the ordering sentence is the model's own. The critic agent in `docs/MULTI_AGENT.md` should check it.
+
 ## Known gaps and open items
 
 1. **Stale portfolio snapshot:** the bank export is a file. The pipeline does not warn when it is old. Refreshing needs the owner's login and MFA, so it cannot be automated yet.

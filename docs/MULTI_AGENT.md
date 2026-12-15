@@ -69,6 +69,8 @@ Baseline to beat: the current single call is about 8,300 input and 800 to 3,200 
 
 ## Open questions
 
+- First question to settle with the owner: stay on `claude -p` (Pro plan, no API key, single-shot calls) or move to the API with the official SDK (needs a key and billing, gives tool calls, parallel agents and exact token counts)? See "Decisions made after the first build" in `docs/HANDOFF.md`.
+
 - Is the Pro plan enough for several calls per run twice a day, or is the API needed?
 - How is a stale bank export handled in an unattended run (skip, warn, send a "needs refresh" message)?
 - Which signals deserve a backtest before an agent is allowed to rely on them?
