@@ -24,17 +24,17 @@ class FakeAdvisor:
         pos, watch = payload["positions"], payload["watchlist"]
         ideas = []
         for p in sorted(pos, key=lambda p: p.get("risk_share_pct") or 0, reverse=True)[:2]:
-            if "high_risk_share" in p["signals"]:
+            if "high_risk_share" in p.get("signals", []):
                 ideas.append({"kind": "review", "ref": p["ref"], "ticker": None, "confidence": "high",
                               "text": f"{p['risk_share_pct']}% of portfolio risk from {p['weight_pct']}% of weight. "
                                       f"Worth reviewing whether the thesis still holds."})
         for p in sorted(pos, key=lambda p: p["dd_52w_pct"] if p.get("dd_52w_pct") is not None else 0):
             if len(ideas) >= 3:
                 break
-            if "leveraged" in p["signals"]:
+            if "leveraged" in p.get("signals", []):
                 ideas.append({"kind": "review", "ref": p["ref"], "ticker": None, "confidence": "high",
                               "text": "Leveraged product with daily reset: multi-week performance drifts from the index."})
-            elif "deep_drawdown" in p["signals"]:
+            elif "deep_drawdown" in p.get("signals", []):
                 ideas.append({"kind": "review", "ref": p["ref"], "ticker": None, "confidence": "medium",
                               "text": f"{abs(p['dd_52w_pct'])}% below its 52-week high. Worth reviewing whether the original thesis holds."})
         good = ("negative_corr", "diversifier", "pullback_in_uptrend", "strong_momentum")
@@ -45,7 +45,7 @@ class FakeAdvisor:
             if "negative_corr" in w["signals"] or "diversifier" in w["signals"]:
                 why.append(f"correlation {w['corr_to_portfolio']} with the portfolio")
             if "pullback_in_uptrend" in w["signals"]:
-                why.append(f"pullback of {abs(w['dd_52w_pct'])}% inside an uptrend")
+                why.append("pullback inside an uptrend")
             if "strong_momentum" in w["signals"]:
                 why.append(f"{w['ret_3m_pct']}% over 3 months, above its 200-day average")
             ideas.append({"kind": "opportunity", "ref": None, "ticker": w["ticker"], "confidence": "low",
@@ -56,7 +56,7 @@ class FakeAdvisor:
                 "summary": f"Beta {payload['portfolio']['beta_spy']} vs S&P 500, volatility {payload['portfolio']['annual_vol_pct']}%. "
                            f"Top 3 holdings carry {payload['portfolio']['top3_risk_share_pct']}% of risk. "
                            f"{n} diversification or trend candidate(s) flagged.",
-                "ideas": ideas[:6],
+                "ideas": ideas[:4],
                 "risk_flags": ["concentration"] if top >= 20 else []}
 
 
@@ -81,7 +81,7 @@ class ClaudeCliAdvisor:
     def build_prompt(self, payload, profile):
         """Single-string prompt (system + input), used when lean=False."""
         data = json.dumps({"profile": profile, **{k: v for k, v in payload.items() if k != "profile"}},
-                          ensure_ascii=False)
+                          ensure_ascii=False, separators=(",", ":"))
         return self._system() + "\nINPUT:\n" + data
 
     def advise(self, payload, profile=None):
@@ -89,7 +89,7 @@ class ClaudeCliAdvisor:
             raise RuntimeError("claude CLI not found on PATH")
         profile = profile if profile is not None else payload.get("profile", {})
         data = json.dumps({"profile": profile, **{k: v for k, v in payload.items() if k != "profile"}},
-                          ensure_ascii=False)
+                          ensure_ascii=False, separators=(",", ":"))
         cmd = ["claude", "-p", "--output-format", "json"]
         if self.model:
             cmd += ["--model", self.model]

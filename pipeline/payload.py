@@ -76,6 +76,10 @@ def compute_signals(metrics, *, corr=None, risk_share=None, flags=(), has_data=T
     return sig
 
 
+MAX_WATCH = 6
+MAX_IDEAS = 4
+
+
 def build_payload(*, as_of, profile, positions, analysis, digest, cash_pct, benchmarks, watch_labels,
                   watch_tickers, unlisted=0, flags=None, holdings_as_of=None):
     """positions: [{ticker, account, value_eur, return_since_buy_pct, day_pct, ref}] (local, already mapped)."""
@@ -90,51 +94,59 @@ def build_payload(*, as_of, profile, positions, analysis, digest, cash_pct, benc
         return {"ret_1m_pct": _pct(m.get("ret_1m")), "ret_3m_pct": _pct(m.get("ret_3m")),
                 "dd_52w_pct": _pct(m.get("dd_52w")), "vs_ma200_pct": _pct(m.get("vs_ma200"))}
 
+    def drop_none(d):
+        return {k: v for k, v in d.items() if v is not None and v != []}
+
     pos_out = []
     for p in sorted(positions, key=lambda p: p["ref"]):
         t = p["ticker"]
-        pos_out.append({
-            "ref": p["ref"], "ticker": t, "account": p["account"],
-            "amount_eur": _eur100(p["value_eur"]),
-            "weight_pct": round(p["weight_pct"], 1),
-            "return_since_buy_pct": round(p["return_since_buy_pct"], 1) if p.get("return_since_buy_pct") is not None else None,
-            "day_pct": round(p["day_pct"], 1) if p.get("day_pct") is not None else None,
-            "vol_pct": _pct(av.get(t)),
-            "beta_spy": round(beta_spy[t], 2) if t in beta_spy else None,
-            "risk_share_pct": round(risk[t], 1) if t in risk else None,
-            **metrics_out(t),
-            "signals": compute_signals(pm.get(t), risk_share=risk.get(t), flags=flags.get(t, ()),
-                                       has_data=t in av, held=True),
-        })
+        sig = compute_signals(pm.get(t), risk_share=risk.get(t), flags=flags.get(t, ()),
+                              has_data=t in av, held=True)
+        row = {"ref": p["ref"], "ticker": t, "weight_pct": round(p["weight_pct"], 1)}
+        if sig:   # detail only for positions that carry a signal; the rest cost almost nothing
+            m = metrics_out(t)
+            row.update(risk_share_pct=round(risk[t], 1) if t in risk else None,
+                       ret_3m_pct=m["ret_3m_pct"], dd_52w_pct=m["dd_52w_pct"], vs_ma200_pct=m["vs_ma200_pct"],
+                       day_pct=round(p["day_pct"], 1) if "no_market_data" in sig and p.get("day_pct") is not None else None,
+                       signals=sig)
+        pos_out.append(drop_none(row))
     watch_out = []
     corr = analysis.get("watchlist_corr_to_portfolio", {})
     for t, c in sorted(corr.items(), key=lambda kv: kv[1]):
         if t not in watch_tickers:
             continue
-        watch_out.append({"ticker": t, "label": watch_labels.get(t, t), "vol_pct": _pct(av.get(t)),
-                          "beta_spy": round(beta_spy[t], 2) if t in beta_spy else None,
-                          "corr_to_portfolio": round(c, 2), **metrics_out(t),
-                          "signals": compute_signals(pm.get(t), corr=c, flags=flags.get(t, ()), held=False)})
+        sig = compute_signals(pm.get(t), corr=c, flags=flags.get(t, ()), held=False)
+        if not sig:
+            continue          # no signal, nothing to propose: keep it out of the prompt
+        m = metrics_out(t)
+        watch_out.append(drop_none({"ticker": t, "label": watch_labels.get(t, t), "corr_to_portfolio": round(c, 2),
+                                    "vol_pct": _pct(av.get(t)), "ret_3m_pct": m["ret_3m_pct"],
+                                    "vs_ma200_pct": m["vs_ma200_pct"], "signals": sig}))
+    watch_out = watch_out[:MAX_WATCH]
     port = analysis.get("portfolio", {})
     top3 = sorted(risk.values(), reverse=True)[:3]
-    return {
+    return drop_none({
         "schema": SCHEMA,
         "as_of": as_of,
-        "profile": profile,
-        "portfolio": {"n_positions": len(positions), "cash_pct_of_investments": round(cash_pct, 1),
-                      "invested_pct": round(100 - cash_pct, 1),
+        "profile": {k: v for k, v in profile.items() if v != "unset"},
+        "portfolio": {"invested_pct": round(100 - cash_pct, 1),
                       "annual_vol_pct": _pct(port.get("annualized_vol")),
-                      "beta_spy": port.get("beta", {}).get("SPY"),
+                      "beta_spy": round(port["beta"]["SPY"], 2) if port.get("beta", {}).get("SPY") is not None else None,
                       "top3_risk_share_pct": round(sum(top3), 1) if top3 else None,
-                      "risk_basis": "positions with market data only",
-                      "unlisted_holdings_without_quote": unlisted,
+                      "holdings_without_quote": unlisted or None,
                       "holdings_as_of": holdings_as_of},
         "positions": pos_out,
         "watchlist": watch_out,
-        "benchmarks": {b: {"vol_pct": _pct(av.get(b)), **metrics_out(b)} for b in benchmarks if b in av},
-        "news": digest.get("llm_text", ""),
+        "news": compact_news(digest.get("llm_text", "")),
         "data_gaps": sorted(analysis.get("skipped_tickers", [])),
-    }
+    })
+
+
+def compact_news(text):
+    """Drop count-only lines ('ASML: 93 headlines in window'); keep real headlines. '' when none."""
+    lines = [l for l in str(text).splitlines() if l.strip() and "headlines in window" not in l]
+    body = [l for l in lines if not l.startswith(("NEWS DIGEST", "window="))]
+    return "\n".join(lines) if body else ""
 
 
 def check_payload(payload, redact_terms=()):
@@ -181,6 +193,7 @@ def validate_advice(raw, payload):
         kind = idea.get("kind")
         conf = idea.get("confidence")
         ref, tick = idea.get("ref"), idea.get("ticker")
+        conf = conf or "medium"
         if kind not in KINDS or conf not in CONFIDENCE:
             problems.append(f"idea {i}: bad kind or confidence"); continue
         if ref is not None and ref not in refs:
@@ -190,18 +203,18 @@ def validate_advice(raw, payload):
         elif tick not in watch and tick not in set(refs.values()):
             problems.append(f"idea {i}: ticker not in payload"); continue
         text = re.sub(r"^\s*" + re.escape(tick or "") + r"\s*[:\-–—]\s*", "", str(idea.get("text") or "")) if tick else str(idea.get("text") or "")
-        text = _clip(text, 220)
+        text = _clip(text, 160)
         if not text:
             problems.append(f"idea {i}: empty text"); continue
         ideas.append({"kind": kind, "ticker": tick, "ref": ref, "confidence": conf, "text": text,
                       "label": watch.get(tick)})
-    if len(ideas) > 6:
-        ideas = ideas[:6]
-        problems.append("more than 6 ideas, truncated")
+    if len(ideas) > MAX_IDEAS:
+        ideas = ideas[:MAX_IDEAS]
+        problems.append(f"more than {MAX_IDEAS} ideas, truncated")
     flags = [_clip(f, 60) for f in (raw.get("risk_flags") or [])][:5]
     advice = {"schema": ADVICE_SCHEMA, "as_of": payload["as_of"], "overall": overall,
               "holdings_as_of": payload["portfolio"].get("holdings_as_of"),
-              "summary": _clip(raw.get("summary"), 300), "ideas": ideas, "risk_flags": flags,
+              "summary": _clip(raw.get("summary"), 160), "ideas": ideas, "risk_flags": flags,
               "disclaimer": DISCLAIMER}
     if not advice["summary"]:
         problems.append("empty summary")
@@ -213,24 +226,24 @@ LANGS = {
         "overall": {"hold": "NO ACTION", "review": "REVIEW", "act_soon": "ACT SOON"},
         "conf": {"high": "high confidence", "medium": "medium confidence", "low": "low confidence"},
         "sections": [("opportunity", "💡 Opportunities"), ("review", "⚠️ To review"), ("watch", "👀 Watch")],
-        "header": "📊 Review of {day}", "portfolio": "Portfolio", "flags": "Signals",
-        "holdings": "Holdings as of {day}", "old": "{n} day(s) old",
-        "footer": "Suggestions for a human decision, not financial advice. No order placed.",
+        "header": "📊 {day}", "portfolio": "Portfolio", "flags": "Signals",
+        "holdings": "Holdings as of {day}", "old": "{n}d old",
+        "footer": "Suggestions only. No order placed.",
     },
     "fr": {
         "overall": {"hold": "RAS", "review": "À EXAMINER", "act_soon": "À TRAITER RAPIDEMENT"},
         "conf": {"high": "confiance élevée", "medium": "confiance moyenne", "low": "confiance faible"},
         "sections": [("opportunity", "💡 Opportunités"), ("review", "⚠️ À examiner"), ("watch", "👀 À surveiller")],
-        "header": "📊 Revue du {day}", "portfolio": "Portefeuille", "flags": "Signaux",
-        "holdings": "Positions au {day}", "old": "il y a {n} jour(s)",
-        "footer": "Suggestions pour décision humaine, pas un conseil financier. Aucun ordre passé.",
+        "header": "📊 {day}", "portfolio": "Portefeuille", "flags": "Signaux",
+        "holdings": "Positions au {day}", "old": "{n} j",
+        "footer": "Suggestions uniquement. Aucun ordre passé.",
     },
 }
 _RANK = {"high": 0, "medium": 1, "low": 2}
 DEFAULT_LINK_TEMPLATE = "https://finance.yahoo.com/quote/{ticker}"
 
 
-def render_message(advice, max_chars=1200, lang="en", links=None):
+def render_message(advice, max_chars=900, lang="en", links=None):
     """Readable Signal text: header, summary, then sections. Restores tickers, never refs.
 
     Sections are filled round-robin by confidence so one kind cannot crowd out the others.
@@ -262,7 +275,7 @@ def render_message(advice, max_chars=1200, lang="en", links=None):
         name = i["ticker"] or L["portfolio"]
         if i.get("label"):
             name += f" ({i['label']})"
-        line = f"• {name}: {i['text']} [{L['conf'][i['confidence']]}]"
+        line = f"• {name}: {i['text']}"
         url = links.get(i["ticker"]) if i["ticker"] else None
         return line + f"\n  🔗 {url}" if url else line
 
@@ -273,8 +286,6 @@ def render_message(advice, max_chars=1200, lang="en", links=None):
         for k, title in L["sections"]:
             if sel[k]:
                 lines += ["", title] + [bullet(i) for i in sel[k]]
-        if advice["risk_flags"]:
-            lines += ["", L["flags"] + ": " + " · ".join(advice["risk_flags"])]
         return "\n".join(lines + tail)
 
     pending = True

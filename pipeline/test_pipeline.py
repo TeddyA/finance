@@ -49,14 +49,28 @@ class Privacy(unittest.TestCase):
             self.assertNotIn(bad, text)
         self.assertEqual(P.check_payload(p, ["OWNERSURNAME"]), [])
 
-    def test_amounts_rounded_to_100(self):
+    def test_no_euro_amounts_or_account_names_are_sent(self):
+        text = json.dumps(make_payload()).lower()
+        for field in ("amount_eur", "account", "quantity", "return_since_buy"):
+            self.assertNotIn(field, text)       # weights and percentages are enough for the model
+
+    def test_payload_is_slim(self):
         p = make_payload()
-        self.assertEqual(p["positions"][0]["amount_eur"] % 100, 0)
-        self.assertEqual(p["positions"][1]["amount_eur"], 23100)
+        for key in ("benchmarks", "schema_notes"):
+            self.assertNotIn(key, p)
+        self.assertTrue(all("signals" in w for w in p["watchlist"]))   # no signal, not sent
+        for pos in p["positions"]:
+            if "signals" not in pos:
+                self.assertEqual(set(pos), {"ref", "ticker", "weight_pct"})
+
+    def test_count_only_news_lines_are_dropped(self):
+        self.assertEqual(P.compact_news("NEWS DIGEST (x)\nwindow=48h items=9\nASML: 93 headlines in window\n"), "")
+        kept = P.compact_news("NEWS DIGEST (x)\nwindow=48h items=9\nASML: 93 headlines in window\n- ASML: Big order")
+        self.assertIn("Big order", kept)
+        self.assertNotIn("headlines in window", kept)
 
     def test_cash_and_invested_are_explicit_and_consistent(self):
         pf = make_payload()["portfolio"]
-        self.assertEqual(pf["cash_pct_of_investments"], 0.9)
         self.assertEqual(pf["invested_pct"], 99.1)
         self.assertNotIn("cash_pct", pf)          # the ambiguous name caused a model misreading
 
@@ -116,8 +130,15 @@ class Validation(unittest.TestCase):
     def test_text_capped_and_ideas_capped(self):
         ideas = [{"kind": "watch", "ticker": "XLP", "confidence": "low", "text": "y" * 500} for _ in range(7)]
         adv, problems = P.validate_advice(self.good(ideas=ideas), self.p)
-        self.assertEqual(len(adv["ideas"]), 6)
-        self.assertLessEqual(len(adv["ideas"][0]["text"]), 220)
+        self.assertEqual(len(adv["ideas"]), P.MAX_IDEAS)
+        self.assertLessEqual(len(adv["ideas"][0]["text"]), 160)
+
+    def test_confidence_and_flags_are_optional(self):
+        ideas = [{"kind": "watch", "ticker": "XLP", "text": "ok"}]
+        raw = self.good(ideas=ideas); raw.pop("risk_flags", None)
+        adv, problems = P.validate_advice(raw, self.p)
+        self.assertEqual(problems, [])
+        self.assertEqual(adv["ideas"][0]["confidence"], "medium")
 
     def test_leading_ticker_stripped_from_text(self):
         raw = self.good(ideas=[{"kind": "opportunity", "ticker": "XLP", "confidence": "low", "text": "XLP: correlation -0.33."},
@@ -171,7 +192,7 @@ class Rendering(unittest.TestCase):
     def test_english_is_default(self):
         adv = self.advice([{"kind": "opportunity", "ticker": "XLP", "confidence": "medium", "text": "Negative correlation."}])
         msg = P.render_message(adv)
-        for needle in ("💡 Opportunities", "XLP (Staples)", "REVIEW", "not financial advice", "medium confidence"):
+        for needle in ("💡 Opportunities", "XLP (Staples)", "REVIEW", "No order placed"):
             self.assertIn(needle, msg)
 
     def test_sections_in_french_with_tickers(self):
@@ -181,7 +202,7 @@ class Rendering(unittest.TestCase):
             {"kind": "watch", "ref": "P2", "confidence": "low", "text": "À suivre."}])
         msg = P.render_message(adv, lang="fr")
         for needle in ("💡 Opportunités", "⚠️ À examiner", "👀 À surveiller", "NVDA", "XLP (Staples)", "À EXAMINER",
-                       "pas un conseil financier"):
+                       "Aucun ordre passé"):
             self.assertIn(needle, msg)
         self.assertNotIn("P1", msg)
         self.assertLess(msg.index("💡"), msg.index("⚠️"))
@@ -193,7 +214,7 @@ class Rendering(unittest.TestCase):
         self.assertLessEqual(len(msg), 700)
         for line in msg.splitlines():
             if line.startswith("•"):
-                self.assertTrue(line.rstrip().endswith("]"))
+                self.assertTrue(line.rstrip().endswith(("z", "…")))     # whole bullet, never cut mid-text
 
     def test_every_section_gets_a_slot_when_space_is_tight(self):
         adv = self.advice([{"kind": "review", "ref": "P1", "confidence": "high", "text": "r" * 200},
@@ -207,7 +228,7 @@ class Rendering(unittest.TestCase):
                            {"kind": "review", "ref": "P1", "confidence": "high", "text": "Deep drawdown."}])
         links = {"XLP": "https://example.test/q/XLP", "NVDA": "https://example.test/q/NVDA"}
         msg = P.render_message(adv, links=links)
-        self.assertIn("• XLP (Staples): Diversifier. [medium confidence]\n  🔗 https://example.test/q/XLP", msg)
+        self.assertIn("• XLP (Staples): Diversifier.\n  🔗 https://example.test/q/XLP", msg)
         self.assertIn("🔗 https://example.test/q/NVDA", msg)
 
     def test_no_link_when_unknown_or_portfolio_level(self):
@@ -226,18 +247,20 @@ class Rendering(unittest.TestCase):
     def test_holdings_age_line(self):
         adv = self.advice([])
         adv["holdings_as_of"] = "2026-12-13T18:08:00+00:00"
-        self.assertIn("Holdings as of 13/12 (2 day(s) old)", P.render_message(adv))
-        self.assertIn("Positions au 13/12 (il y a 2 jour(s))", P.render_message(adv, lang="fr"))
+        self.assertIn("Holdings as of 13/12 (2d old)", P.render_message(adv))
+        self.assertIn("Positions au 13/12 (2 j)", P.render_message(adv, lang="fr"))
         adv["holdings_as_of"] = "2026-12-15T06:00:00+00:00"
         self.assertIn("Holdings as of 15/12", P.render_message(adv))
-        self.assertNotIn("old)", P.render_message(adv))
+        self.assertNotIn("d old", P.render_message(adv))
         adv["holdings_as_of"] = None
         self.assertNotIn("Holdings as of", P.render_message(adv))
 
-    def test_flags_line(self):
-        adv = self.advice([], risk_flags=["concentration", "bêta élevé"])
-        self.assertIn("Signaux: concentration · bêta élevé", P.render_message(adv, lang="fr"))
-        self.assertIn("Signals: concentration · bêta élevé", P.render_message(adv))
+    def test_message_has_no_flags_or_confidence_lines(self):
+        adv = self.advice([{"kind": "review", "ref": "P1", "confidence": "high", "text": "x"}],
+                          risk_flags=["concentration"])
+        msg = P.render_message(adv)
+        self.assertNotIn("Signals", msg)
+        self.assertNotIn("confidence", msg)
 
 
 class Links(unittest.TestCase):
