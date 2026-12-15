@@ -1,0 +1,19 @@
+{
+  "note": "Public RSS/Atom feeds verified reachable on 2026-12-15. Les Echos, Zonebourse, Boursier (403) and Boursorama, Yahoo Finance (404) were not usable.",
+  "feeds": [
+    {"id": "marketwatch_pulse", "url": "https://feeds.marketwatch.com/marketwatch/marketpulse", "ttl_min": 20},
+    {"id": "marketwatch_top",   "url": "https://feeds.marketwatch.com/marketwatch/topstories",  "ttl_min": 30},
+    {"id": "cnbc_top",          "url": "https://www.cnbc.com/id/100003114/device/rss/rss.html", "ttl_min": 20},
+    {"id": "cnbc_markets",      "url": "https://www.cnbc.com/id/20910258/device/rss/rss.html",  "ttl_min": 20},
+    {"id": "cnbc_tech",         "url": "https://www.cnbc.com/id/19854910/device/rss/rss.html",  "ttl_min": 30},
+    {"id": "nasdaq_stocks",     "url": "https://www.nasdaq.com/feed/rssoutbound?category=Stocks", "ttl_min": 30},
+    {"id": "seekingalpha_now",  "url": "https://seekingalpha.com/market_currents.xml",          "ttl_min": 20},
+    {"id": "ft_markets",        "url": "https://www.ft.com/markets?format=rss",                 "ttl_min": 30},
+    {"id": "ecb_press",         "url": "https://www.ecb.europa.eu/rss/press.html",              "ttl_min": 120},
+    {"id": "lefigaro_eco",      "url": "https://www.lefigaro.fr/rss/figaro_economie.xml",       "ttl_min": 30},
+    {"id": "lemonde_eco",       "url": "https://www.lemonde.fr/economie/rss_full.xml",          "ttl_min": 30},
+    {"id": "gnews_fr_bourse",   "url": "https://news.google.com/rss/search?q=Bourse+de+Paris+CAC+40+when%3A1d&hl=fr&gl=FR&ceid=FR%3Afr", "ttl_min": 30},
+    {"id": "gnews_fr_semis",    "url": "https://news.google.com/rss/search?q=semi-conducteurs+bourse+when%3A1d&hl=fr&gl=FR&ceid=FR%3Afr", "ttl_min": 60},
+    {"id": "gnews_en_semis",    "url": "https://news.google.com/rss/search?q=semiconductor+stocks+when%3A1d&hl=en-US&gl=US&ceid=US%3Aen", "ttl_min": 60}
+  ]
+}
