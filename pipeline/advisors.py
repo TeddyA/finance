@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 PROMPT_VERSION = "advisor_v2"
 PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts", PROMPT_VERSION + ".md")
@@ -60,29 +61,70 @@ class FakeAdvisor:
 
 
 class ClaudeCliAdvisor:
-    """Runs `claude -p` (Claude Code, non-interactive). Uses the local Claude login; no API key here."""
+    """Runs `claude -p` (Claude Code, non-interactive) on the local Claude login; no API key needed.
+
+    lean=True (default) keeps the call small and isolated: it runs from an empty temp folder (no
+    CLAUDE.md, no project memory), replaces the default Claude Code system prompt with ours, disables
+    tools, slash commands and session files, and asks for JSON so real token usage is recorded.
+    `--bare` is not used: it needs an API key and cannot use a Pro login.
+    """
     name = "claude_cli"
 
-    def __init__(self, model=None, timeout=240, language="English"):
-        self.model, self.timeout, self.language = model, timeout, language
+    def __init__(self, model=None, timeout=240, language="English", lean=True, effort=None):
+        self.model, self.timeout, self.language, self.lean, self.effort = model, timeout, language, lean, effort
+        self.last_usage = None
+
+    def _system(self):
+        with open(PROMPT_PATH) as f:
+            return f.read() + f"\nWrite every text field in {self.language}.\n"
 
     def build_prompt(self, payload, profile):
-        with open(PROMPT_PATH) as f:
-            system = f.read()
-        return system + f"\n\nWrite every text field in {self.language}.\n\nINPUT:\n" + json.dumps({"profile": profile, **{k: v for k, v in payload.items() if k != "profile"}},
-                                                    ensure_ascii=False)
+        """Single-string prompt (system + input), used when lean=False."""
+        data = json.dumps({"profile": profile, **{k: v for k, v in payload.items() if k != "profile"}},
+                          ensure_ascii=False)
+        return self._system() + "\nINPUT:\n" + data
 
     def advise(self, payload, profile=None):
         if not shutil.which("claude"):
             raise RuntimeError("claude CLI not found on PATH")
-        cmd = ["claude", "-p"]
+        profile = profile if profile is not None else payload.get("profile", {})
+        data = json.dumps({"profile": profile, **{k: v for k, v in payload.items() if k != "profile"}},
+                          ensure_ascii=False)
+        cmd = ["claude", "-p", "--output-format", "json"]
         if self.model:
             cmd += ["--model", self.model]
-        out = subprocess.run(cmd, input=self.build_prompt(payload, profile), capture_output=True,
-                             text=True, timeout=self.timeout)
+        if self.effort:
+            cmd += ["--effort", self.effort]
+        kw = {}
+        if self.lean:
+            cmd += ["--tools", "", "--disable-slash-commands", "--no-session-persistence",
+                    "--system-prompt", self._system()]
+            stdin = "INPUT:\n" + data
+            tmp = tempfile.TemporaryDirectory()
+            kw["cwd"] = tmp.name
+        else:
+            stdin = self.build_prompt(payload, profile)
+            tmp = None
+        try:
+            out = subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=self.timeout, **kw)
+        finally:
+            if tmp:
+                tmp.cleanup()
         if out.returncode != 0:
             raise RuntimeError(f"claude -p exited {out.returncode}: {out.stderr[:200]}")
-        m = re.search(r"\{.*\}", out.stdout, re.S)
+        text = out.stdout
+        try:
+            env = json.loads(out.stdout)
+            text = env.get("result", "")
+            u = env.get("usage", {}) or {}
+            self.last_usage = {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens"),
+                               "cache_creation_tokens": u.get("cache_creation_input_tokens"),
+                               "cache_read_tokens": u.get("cache_read_input_tokens"),
+                               "cost_usd": env.get("total_cost_usd"), "duration_ms": env.get("duration_ms"),
+                               "turns": env.get("num_turns")}
+        except ValueError:
+            self.last_usage = None
+        m = re.search(r"\{.*\}", text, re.S)
         if not m:
             raise ValueError("no JSON object in model output")
         return json.loads(m.group(0))
@@ -93,5 +135,6 @@ def make_advisor(cfg):
     if kind == "fake":
         return FakeAdvisor()
     if kind == "claude_cli":
-        return ClaudeCliAdvisor(model=cfg.get("model"), language=cfg.get("language", "English"))
+        return ClaudeCliAdvisor(model=cfg.get("model"), language=cfg.get("language", "English"),
+                                lean=cfg.get("lean", True), effort=cfg.get("effort"))
     raise ValueError(f"unknown advisor adapter: {kind}")

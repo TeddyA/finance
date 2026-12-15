@@ -77,7 +77,7 @@ def compute_signals(metrics, *, corr=None, risk_share=None, flags=(), has_data=T
 
 
 def build_payload(*, as_of, profile, positions, analysis, digest, cash_pct, benchmarks, watch_labels,
-                  watch_tickers, unlisted=0, flags=None):
+                  watch_tickers, unlisted=0, flags=None, holdings_as_of=None):
     """positions: [{ticker, account, value_eur, return_since_buy_pct, day_pct, ref}] (local, already mapped)."""
     flags = flags or {}
     av = analysis.get("annualized_vol", {})
@@ -121,12 +121,14 @@ def build_payload(*, as_of, profile, positions, analysis, digest, cash_pct, benc
         "schema": SCHEMA,
         "as_of": as_of,
         "profile": profile,
-        "portfolio": {"n_positions": len(positions), "cash_pct": round(cash_pct, 1),
+        "portfolio": {"n_positions": len(positions), "cash_pct_of_investments": round(cash_pct, 1),
+                      "invested_pct": round(100 - cash_pct, 1),
                       "annual_vol_pct": _pct(port.get("annualized_vol")),
                       "beta_spy": port.get("beta", {}).get("SPY"),
                       "top3_risk_share_pct": round(sum(top3), 1) if top3 else None,
                       "risk_basis": "positions with market data only",
-                      "unlisted_holdings_without_quote": unlisted},
+                      "unlisted_holdings_without_quote": unlisted,
+                      "holdings_as_of": holdings_as_of},
         "positions": pos_out,
         "watchlist": watch_out,
         "benchmarks": {b: {"vol_pct": _pct(av.get(b)), **metrics_out(b)} for b in benchmarks if b in av},
@@ -198,6 +200,7 @@ def validate_advice(raw, payload):
         problems.append("more than 6 ideas, truncated")
     flags = [_clip(f, 60) for f in (raw.get("risk_flags") or [])][:5]
     advice = {"schema": ADVICE_SCHEMA, "as_of": payload["as_of"], "overall": overall,
+              "holdings_as_of": payload["portfolio"].get("holdings_as_of"),
               "summary": _clip(raw.get("summary"), 300), "ideas": ideas, "risk_flags": flags,
               "disclaimer": DISCLAIMER}
     if not advice["summary"]:
@@ -211,6 +214,7 @@ LANGS = {
         "conf": {"high": "high confidence", "medium": "medium confidence", "low": "low confidence"},
         "sections": [("opportunity", "💡 Opportunities"), ("review", "⚠️ To review"), ("watch", "👀 Watch")],
         "header": "📊 Review of {day}", "portfolio": "Portfolio", "flags": "Signals",
+        "holdings": "Holdings as of {day}", "old": "{n} day(s) old",
         "footer": "Suggestions for a human decision, not financial advice. No order placed.",
     },
     "fr": {
@@ -218,6 +222,7 @@ LANGS = {
         "conf": {"high": "confiance élevée", "medium": "confiance moyenne", "low": "confiance faible"},
         "sections": [("opportunity", "💡 Opportunités"), ("review", "⚠️ À examiner"), ("watch", "👀 À surveiller")],
         "header": "📊 Revue du {day}", "portfolio": "Portefeuille", "flags": "Signaux",
+        "holdings": "Positions au {day}", "old": "il y a {n} jour(s)",
         "footer": "Suggestions pour décision humaine, pas un conseil financier. Aucun ordre passé.",
     },
 }
@@ -240,6 +245,15 @@ def render_message(advice, max_chars=1200, lang="en", links=None):
     except ValueError:
         day = advice["as_of"][:10]
     head = [f"{L['header'].format(day=day)} · {L['overall'][advice['overall']]}", "", advice["summary"]]
+    ho = advice.get("holdings_as_of")
+    if ho:
+        try:
+            hd = dt.datetime.fromisoformat(ho)
+            age = (dt.datetime.fromisoformat(advice["as_of"]).date() - hd.date()).days
+            note = L["holdings"].format(day=hd.strftime("%d/%m")) + (f" ({L['old'].format(n=age)})" if age >= 1 else "")
+            head.append(note)
+        except ValueError:
+            pass
     tail = ["", L["footer"]]
     by_kind = {k: sorted([i for i in advice["ideas"] if i["kind"] == k], key=lambda i: _RANK[i["confidence"]])
                for k, _ in L["sections"]}

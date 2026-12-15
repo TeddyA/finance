@@ -74,3 +74,5 @@ Not yet built: scheduling (twice-daily timer), receiving Signal replies (out of 
 - The candidate universe is the `watch: true` entries of the instruments file (sector, region, gold and bond ETFs on the free plan). Add tickers there.
 - Signal keepalive: see `docs/SIGNAL_SETUP.md` section 5.
 - Links: each bullet with a ticker is followed by a tappable link on its own line. They come from the registry in `links.py` (`links_file` in the config: a template plus per-ticker overrides, https only, tickers URL-quoted). The model never sees or writes links, so they cost no tokens, and any URL in model text is stripped. An agent that needs a URL calls `links.py get --tickers A,B` (read-only, local). Template: `config/links.example.json`.
+- Model call size: `advisor.lean` (default true) and `advisor.effort` (use `low`) keep the `claude -p` call small; real token usage lands in `status.json`. See "Token and cost per run" in `docs/HANDOFF.md`.
+- Staleness: the message shows when the holdings snapshot was exported ("Holdings as of 13/12 (2 day(s) old)"). The bank export itself still needs the owner to refresh it.

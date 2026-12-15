@@ -54,6 +54,12 @@ class Privacy(unittest.TestCase):
         self.assertEqual(p["positions"][0]["amount_eur"] % 100, 0)
         self.assertEqual(p["positions"][1]["amount_eur"], 23100)
 
+    def test_cash_and_invested_are_explicit_and_consistent(self):
+        pf = make_payload()["portfolio"]
+        self.assertEqual(pf["cash_pct_of_investments"], 0.9)
+        self.assertEqual(pf["invested_pct"], 99.1)
+        self.assertNotIn("cash_pct", pf)          # the ambiguous name caused a model misreading
+
     def test_positions_sorted_by_ref_not_size(self):
         p = make_payload()
         self.assertEqual([x["ref"] for x in p["positions"]], ["P1", "P2"])
@@ -217,6 +223,17 @@ class Rendering(unittest.TestCase):
         self.assertLessEqual(len(msg), 430)
         self.assertEqual(msg.count("•"), msg.count("🔗"))
 
+    def test_holdings_age_line(self):
+        adv = self.advice([])
+        adv["holdings_as_of"] = "2026-12-13T18:08:00+00:00"
+        self.assertIn("Holdings as of 13/12 (2 day(s) old)", P.render_message(adv))
+        self.assertIn("Positions au 13/12 (il y a 2 jour(s))", P.render_message(adv, lang="fr"))
+        adv["holdings_as_of"] = "2026-12-15T06:00:00+00:00"
+        self.assertIn("Holdings as of 15/12", P.render_message(adv))
+        self.assertNotIn("old)", P.render_message(adv))
+        adv["holdings_as_of"] = None
+        self.assertNotIn("Holdings as of", P.render_message(adv))
+
     def test_flags_line(self):
         adv = self.advice([], risk_flags=["concentration", "bêta élevé"])
         self.assertIn("Signaux: concentration · bêta élevé", P.render_message(adv, lang="fr"))
@@ -234,6 +251,13 @@ class Links(unittest.TestCase):
         self.assertEqual(msg.count("🔗"), 1)                           # only the configured link
 
 
+class LinkTickers(unittest.TestCase):
+    def test_skipped_instruments_only_linked_with_override(self):
+        import run
+        inst = [{"ticker": "NVDA"}, {"ticker": "WARRANT", "skip": True}, {"ticker": "SAF", "skip": True}]
+        self.assertEqual(run.link_tickers(inst, {"SAF": "https://example.test/saf"}), ["NVDA", "SAF"])
+
+
 class Adapters(unittest.TestCase):
     def test_fake_advisor_output_validates(self):
         p = make_payload()
@@ -243,6 +267,31 @@ class Adapters(unittest.TestCase):
         self.assertEqual(problems, [])
         kinds = {i["kind"] for i in adv["ideas"]}
         self.assertIn("review", kinds)
+
+    def test_claude_cli_command_is_lean_and_keeps_data_out_of_argv(self):
+        import advisors
+        from unittest import mock
+        seen = {}
+
+        def fake_run(cmd, **kw):
+            seen["cmd"], seen["input"], seen["cwd"] = cmd, kw.get("input"), kw.get("cwd")
+            env = {"result": '{"overall": "hold", "summary": "s", "ideas": []}',
+                   "usage": {"input_tokens": 2, "output_tokens": 50, "cache_creation_input_tokens": 100,
+                             "cache_read_input_tokens": 0}, "total_cost_usd": 0.001}
+            return mock.Mock(returncode=0, stdout=json.dumps(env), stderr="")
+        a = advisors.ClaudeCliAdvisor(model="m", effort="low")
+        with mock.patch.object(advisors.shutil, "which", return_value="/x/claude"), \
+                mock.patch.object(advisors.subprocess, "run", fake_run):
+            out = a.advise(make_payload(), {"goal": "g"})
+        self.assertEqual(out["overall"], "hold")
+        for flag in ("--tools", "--disable-slash-commands", "--no-session-persistence", "--system-prompt",
+                     "--output-format", "--effort"):
+            self.assertIn(flag, seen["cmd"])
+        self.assertNotIn("--bare", seen["cmd"])
+        self.assertNotIn("NVDA", " ".join(seen["cmd"]))            # holdings only via stdin
+        self.assertIn("NVDA", seen["input"])
+        self.assertTrue(seen["cwd"])                                # neutral working directory
+        self.assertEqual(a.last_usage["output_tokens"], 50)
 
     def test_dryrun_notifier_writes_outbox(self):
         with tempfile.TemporaryDirectory() as d:

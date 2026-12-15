@@ -90,6 +90,11 @@ def snapshot(cfg, run_id):
             "positions": rows, "cash_pct": cash_pct, "unmapped_holdings": unmapped}
 
 
+def link_tickers(instruments, overrides):
+    """Tickers that get a link: skipped instruments (no real quote page) only when an override exists."""
+    return [i["ticker"] for i in instruments if not i.get("skip") or i["ticker"] in overrides]
+
+
 def keepalive_if_due(cfg, notifier, force=False):
     """Run `signal-cli receive` when the last one is older than notify.keepalive_hours (default 20).
 
@@ -161,7 +166,7 @@ def run_pipeline(cfg, *, advisor_name=None, notify_name=None, refresh=False, dry
     payload = build_payload(as_of=dt.datetime.now(dt.timezone.utc).isoformat(), profile=cfg.get("profile", {}),
                             positions=held, analysis=analysis, digest=digest, cash_pct=snap["cash_pct"],
                             benchmarks=BENCHMARKS, watch_labels=labels, watch_tickers=watch_tickers,
-                            unlisted=snap["unmapped_holdings"], flags=flags)
+                            unlisted=snap["unmapped_holdings"], flags=flags, holdings_as_of=snap["as_of"])
     problems = check_payload(payload, cfg.get("redact_terms", []))
     if problems:
         raise StageError("PRIVACY", "payload blocked: " + ", ".join(problems),
@@ -186,10 +191,12 @@ def run_pipeline(cfg, *, advisor_name=None, notify_name=None, refresh=False, dry
         raise StageError("ADVICE", "model output rejected: " + "; ".join(problems))
     write_json_atomic(os.path.join(run_dir, "advice.json"), {**advice, "problems": problems})
     stages["advise"] = {"adapter": advisor.name, "ideas": len(advice["ideas"]), "problems": problems}
+    if getattr(advisor, "last_usage", None):
+        stages["advise"]["usage"] = advisor.last_usage
 
     # render and notify
     template, overrides = load_registry(cfg.get("links_file"))
-    links = resolve([i["ticker"] for i in inst], template, overrides)
+    links = resolve(link_tickers(inst, overrides), template, overrides)
     msg = render_message(advice, max_chars=cfg.get("message_max_chars", 1600), lang=lang, links=links)
     with open(os.path.join(run_dir, "message.txt"), "w") as f:
         f.write(msg)
