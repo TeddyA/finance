@@ -77,3 +77,4 @@ Not yet built: scheduling (twice-daily timer), receiving Signal replies (out of 
 - Model call size: `advisor.lean` (default true) and `advisor.effort` (use `low`) keep the `claude -p` call small; real token usage lands in `status.json`. See "Token and cost per run" in `docs/HANDOFF.md`.
 - Staleness: the message shows when the holdings snapshot was exported ("Holdings as of 13/12 (2 day(s) old)"). The bank export itself still needs the owner to refresh it.
 - Payload is slim by design: detail only for positions and candidates that carry a signal; no euro amounts are sent. The message is capped at 900 characters (`message_max_chars`), at most 4 ideas.
+- Signal output is split: a header message, then one short message per idea with its link (`render_messages`, 400 characters max each). `message.txt` joins them with a separator line.

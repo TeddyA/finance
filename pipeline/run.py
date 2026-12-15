@@ -26,10 +26,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from toolkit import ToolError, load_json, log, run_cli, write_json_atomic  # noqa: E402
-from payload import assign_refs, build_payload, check_payload, render_message, validate_advice  # noqa: E402
+from payload import assign_refs, build_payload, check_payload, render_messages, validate_advice  # noqa: E402
 from links import load_registry, resolve  # noqa: E402
 from advisors import make_advisor  # noqa: E402
-from notify import make_notifier  # noqa: E402
+from notify import make_notifier, send_many  # noqa: E402
 
 DEFAULT_CONFIG = os.path.expanduser("~/.config/bourso-pipeline/pipeline.local.json")
 BENCHMARKS = ["SPY", "QQQ", "SMH", "URTH"]
@@ -197,9 +197,9 @@ def run_pipeline(cfg, *, advisor_name=None, notify_name=None, refresh=False, dry
     # render and notify
     template, overrides = load_registry(cfg.get("links_file"))
     links = resolve(link_tickers(inst, overrides), template, overrides)
-    msg = render_message(advice, max_chars=cfg.get("message_max_chars", 1600), lang=lang, links=links)
+    msgs = render_messages(advice, lang=lang, links=links, max_chars=cfg.get("message_max_chars", 400))
     with open(os.path.join(run_dir, "message.txt"), "w") as f:
-        f.write(msg)
+        f.write("\n\n--- next message ---\n\n".join(msgs))
     nt_cfg = dict(cfg.get("notify", {}))
     if notify_name:
         nt_cfg["adapter"] = notify_name
@@ -207,7 +207,7 @@ def run_pipeline(cfg, *, advisor_name=None, notify_name=None, refresh=False, dry
         nt_cfg["adapter"] = "dryrun"
     notifier = make_notifier(nt_cfg, os.path.join(run_dir, "outbox"))
     stages["keepalive"] = keepalive_if_due(cfg, notifier)
-    sent = notifier.send(msg, {"run_id": run_id})
+    sent = send_many(notifier, msgs, {"run_id": run_id})
     stages["notify"] = {"adapter": notifier.name, **sent}
     status = {"run_id": run_id, "dry_run": dry_run, "stages": stages, "run_dir": run_dir}
     write_json_atomic(os.path.join(run_dir, "status.json"), status)

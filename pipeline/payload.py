@@ -206,6 +206,8 @@ def validate_advice(raw, payload):
         text = _clip(text, 160)
         if not text:
             problems.append(f"idea {i}: empty text"); continue
+        if _ORDER_WORDS.search(text):
+            problems.append(f"idea {i}: reads like an order, dropped"); continue
         ideas.append({"kind": kind, "ticker": tick, "ref": ref, "confidence": conf, "text": text,
                       "label": watch.get(tick)})
     if len(ideas) > MAX_IDEAS:
@@ -228,7 +230,7 @@ LANGS = {
         "sections": [("opportunity", "💡 Opportunities"), ("review", "⚠️ To review"), ("watch", "👀 Watch")],
         "header": "📊 {day}", "portfolio": "Portfolio", "flags": "Signals",
         "holdings": "Holdings as of {day}", "old": "{n}d old",
-        "footer": "Suggestions only. No order placed.",
+        "footer": "Suggestions only, no order placed.",
     },
     "fr": {
         "overall": {"hold": "RAS", "review": "À EXAMINER", "act_soon": "À TRAITER RAPIDEMENT"},
@@ -241,6 +243,55 @@ LANGS = {
 }
 _RANK = {"high": 0, "medium": 1, "low": 2}
 DEFAULT_LINK_TEMPLATE = "https://finance.yahoo.com/quote/{ticker}"
+
+
+_ICON = {"opportunity": "💡", "review": "⚠️", "watch": "👀"}
+_ORDER_WORDS = re.compile(r"\b(buy|sell|trim|short|liquidate|dump|reduce|add to|acheter|vendre|alléger|réduire)\b", re.I)
+
+
+def _holdings_note(advice, L):
+    ho = advice.get("holdings_as_of")
+    if not ho:
+        return ""
+    try:
+        hd = dt.datetime.fromisoformat(ho)
+        age = (dt.datetime.fromisoformat(advice["as_of"]).date() - hd.date()).days
+    except ValueError:
+        return ""
+    return L["holdings"].format(day=hd.strftime("%d/%m")) + (f" ({L['old'].format(n=age)})" if age >= 1 else "")
+
+
+def render_messages(advice, lang="en", links=None, max_chars=400):
+    """Several short Signal messages so none needs expanding: a header, then one per idea with its link.
+
+    Order: opportunities, reviews, watch. Tickers only, never refs. Links come from the caller, not the model.
+    A message over max_chars is cut at a word boundary (ideas are already capped, so this is a safety net).
+    """
+    L = LANGS.get(lang, LANGS["en"])
+    links = links or {}
+    try:
+        day = dt.datetime.fromisoformat(advice["as_of"]).strftime("%d/%m")
+    except ValueError:
+        day = advice["as_of"][:10]
+    head = [f"{L['header'].format(day=day)} · {L['overall'][advice['overall']]}", advice["summary"]]
+    note = _holdings_note(advice, L)
+    if note:
+        head.append(note)
+    head.append(L["footer"])
+    msgs = ["\n".join(head)]
+    rank = {k: n for n, (k, _) in enumerate(L["sections"])}
+    for i in sorted(advice["ideas"], key=lambda i: (rank[i["kind"]], _RANK[i["confidence"]])):
+        name = i["ticker"] or L["portfolio"]
+        if i.get("label"):
+            name += f" ({i['label']})"
+        body = f"{_ICON[i['kind']]} {name}: {i['text']}"
+        url = links.get(i["ticker"]) if i["ticker"] else None
+        link = f"\n🔗 {url}" if url else ""
+        room = max_chars - len(link)
+        if len(body) > room:
+            body = body[:room].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+        msgs.append(body + link)
+    return msgs
 
 
 def render_message(advice, max_chars=900, lang="en", links=None):

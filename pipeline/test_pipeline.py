@@ -105,7 +105,7 @@ class Validation(unittest.TestCase):
 
     def good(self, **kw):
         raw = {"overall": "review", "summary": "Concentrated.", "risk_flags": ["concentration"],
-               "ideas": [{"kind": "review", "ref": "P2", "ticker": None, "confidence": "medium", "text": "Trim?"},
+               "ideas": [{"kind": "review", "ref": "P2", "ticker": None, "confidence": "medium", "text": "Worth reviewing."},
                          {"kind": "opportunity", "ref": None, "ticker": "XLP", "confidence": "low", "text": "Diversifier."}]}
         raw.update(kw)
         return raw
@@ -192,7 +192,7 @@ class Rendering(unittest.TestCase):
     def test_english_is_default(self):
         adv = self.advice([{"kind": "opportunity", "ticker": "XLP", "confidence": "medium", "text": "Negative correlation."}])
         msg = P.render_message(adv)
-        for needle in ("💡 Opportunities", "XLP (Staples)", "REVIEW", "No order placed"):
+        for needle in ("💡 Opportunities", "XLP (Staples)", "REVIEW", "no order placed"):
             self.assertIn(needle, msg)
 
     def test_sections_in_french_with_tickers(self):
@@ -279,6 +279,52 @@ class LinkTickers(unittest.TestCase):
         import run
         inst = [{"ticker": "NVDA"}, {"ticker": "WARRANT", "skip": True}, {"ticker": "SAF", "skip": True}]
         self.assertEqual(run.link_tickers(inst, {"SAF": "https://example.test/saf"}), ["NVDA", "SAF"])
+
+
+class SplitMessages(unittest.TestCase):
+    def advice(self, ideas, **kw):
+        return {"as_of": "2026-12-15T09:00:00+01:00", "overall": "review", "summary": "Risk is concentrated.",
+                "holdings_as_of": "2026-12-13T18:00:00+00:00", "risk_flags": [], "ideas": ideas, **kw}
+
+    def idea(self, kind, ticker, text="Corr -0.3.", label=None):
+        return {"kind": kind, "ticker": ticker, "ref": None, "confidence": "medium", "text": text, "label": label}
+
+    def test_header_then_one_short_message_per_idea_with_link(self):
+        adv = self.advice([self.idea("review", "NVDA"), self.idea("opportunity", "XLP", label="Staples")])
+        msgs = P.render_messages(adv, links={"XLP": "https://example.test/XLP", "NVDA": "https://example.test/NVDA"})
+        self.assertEqual(len(msgs), 3)
+        self.assertIn("15/12", msgs[0]); self.assertIn("Holdings as of 13/12 (2d old)", msgs[0])
+        self.assertTrue(msgs[1].startswith("💡 XLP (Staples)"))      # opportunities first
+        self.assertTrue(msgs[1].endswith("🔗 https://example.test/XLP"))
+        self.assertTrue(msgs[2].startswith("⚠️ NVDA"))
+        self.assertTrue(all(len(m) <= 400 for m in msgs))
+
+    def test_long_idea_is_cut_at_a_word_and_keeps_its_link(self):
+        adv = self.advice([self.idea("review", "NVDA", "word " * 200)])
+        m = P.render_messages(adv, links={"NVDA": "https://example.test/NVDA"}, max_chars=120)[1]
+        self.assertLessEqual(len(m), 120)
+        self.assertTrue(m.endswith("🔗 https://example.test/NVDA"))
+        self.assertIn("…\n", m)
+
+    def test_order_wording_is_dropped(self):
+        p = make_payload()
+        raw = {"overall": "review", "summary": "s", "ideas": [
+            {"kind": "review", "ref": "P1", "text": "Could trim concentration risk."},
+            {"kind": "review", "ref": "P2", "text": "Worth reviewing the thesis."}]}
+        adv, problems = P.validate_advice(raw, p)
+        self.assertEqual(len(adv["ideas"]), 1)
+        self.assertTrue(any("reads like an order" in x for x in problems))
+
+    def test_send_many_keeps_order(self):
+        sent = []
+
+        class N:
+            def send(self, m, meta=None):
+                sent.append((m, meta["part"])); return {"sent": True}
+        import notify
+        res = notify.send_many(N(), ["a", "b", "c"], pause=0)
+        self.assertEqual([m for m, _ in sent], ["a", "b", "c"])
+        self.assertEqual(res["messages"], 3)
 
 
 class Adapters(unittest.TestCase):

@@ -9,6 +9,19 @@ import json
 import os
 import shutil
 import subprocess
+import time
+
+
+def send_many(notifier, messages, meta=None, pause=1.0):
+    """Send messages in order; a short pause keeps Signal's ordering stable. Returns one result."""
+    res = {"messages": 0}
+    for k, m in enumerate(messages):
+        if k and pause:
+            time.sleep(pause)
+        r = notifier.send(m, {**(meta or {}), "part": k + 1, "of": len(messages)})
+        res.update({kk: vv for kk, vv in r.items() if kk != "path"})
+        res["messages"] += 1
+    return res
 
 
 class DryRunNotifier:
@@ -19,7 +32,7 @@ class DryRunNotifier:
 
     def send(self, message, meta=None):
         os.makedirs(self.outbox, exist_ok=True)
-        stamp = dt.datetime.now().strftime("%Y%m%dT%H%M%S")
+        stamp = dt.datetime.now().strftime("%Y%m%dT%H%M%S%f")
         path = os.path.join(self.outbox, f"{stamp}.json")
         with open(path, "w") as f:
             json.dump({"to": "dry-run", "text": message, "meta": meta or {}}, f, ensure_ascii=False)

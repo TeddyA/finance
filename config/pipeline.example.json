@@ -15,7 +15,7 @@
   },
   "links_file": "/PATH/OUTSIDE/REPO/links.json",
   "message_language": "en",
-  "message_max_chars": 900,
+  "message_max_chars": 400,
   "redact_terms": ["OWNER_SURNAME"],
   "advisor": {"adapter": "fake", "model": "claude-haiku-5-5", "effort": "low"},
   "notify": {"adapter": "dryrun", "sender": "+10000000000", "recipient": "+10000000001"}
