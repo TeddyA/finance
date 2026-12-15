@@ -2,6 +2,13 @@
 
 Internal fork of [azerpas/bourso-api](https://github.com/azerpas/bourso-api), kept in sync with upstream.
 
+## Resume here (fresh session)
+
+1. Read `docs/HANDOFF.md` (state, decisions, gaps, checklist), then `docs/PIPELINE.md` (spec) and `pipeline/README.md` (tool contracts).
+2. Run the tests: `python3 -W error -m unittest -q pipeline/test_links.py pipeline/test_pipeline.py pipeline/test_news.py pipeline/test_marketdata.py`
+3. Next work: `docs/MULTI_AGENT.md`.
+4. Private config, bank export, API key and caches live outside this repo; see the handoff for where. Do not print, copy or commit their contents.
+
 ## Hard constraints
 
 - **Never `git push`.** The owner pushes. Commit finished work in small, logical commits on `internal`; the owner has asked for that.

@@ -1,6 +1,6 @@
 # Investment advice pipeline: specification
 
-Status: draft, v0.1. Decisions are recorded here. Architecture comes next.
+Status: v0.2, 2026-12-15. First version built and working end to end; see section 14 for what changed against this spec. Resume guide: `docs/HANDOFF.md`. Next step: `docs/MULTI_AGENT.md`.
 
 ## 1. Goal
 
@@ -321,3 +321,25 @@ Decided in this round: amounts (option C, 5.6), US markets in scope (6.2a), news
 6. Signal notifier and dry-run mode.
 7. Scheduler and first live run, once login is in place.
 8. `anthropic_api` and `openai_compatible` adapters.
+
+## 14. Status against this spec (2026-12-15)
+
+Built: ingest from the bank export, market analysis, news digest, redaction and privacy check, advisor adapters, validation, Signal notifier, and the single-run orchestrator. Milestones 1 to 6 are done; 7 (scheduler, live unattended run) and 8 (API adapters) are open.
+
+Where the build differs from the spec above:
+
+| Spec | What was built | Why |
+|---|---|---|
+| Twelve Data as primary provider (6.2) | Used, **free plan is US-only**. European names use US proxies; small Paris caps and the warrant are skipped. | Paris and Amsterdam symbols need the paid plan (verified by calls). |
+| Sentiment-aware digest (5.5, early drafts) | Headlines pass **unscored** | Owner decision: the model reads them itself. |
+| Signals in the rules engine (7) | `compute_signals` price-threshold labels feed the advisor; no separate rules-engine gate yet | The model is called every run for now. Trigger-based skipping is a later optimisation. |
+| Pseudonymised refs (5.3) | P-refs for held positions, but tickers are also sent | Owner decision: the model sees the stocks. |
+| Amounts: option C (5.6) | Per-position amounts rounded to 100 EUR | As decided. |
+| Message max 500 characters (8) | Default 1600, sectioned, with links | Readability; links added. |
+| Links (new) | `links.py` registry, links added by code after the model | Keeps URLs out of the model's control and out of the token budget. |
+| Language | English default, French optional | Owner request. |
+| Config as one file (9) | `pipeline.local.json` plus an instruments file, links registry and key file, all outside the repo | Separates secrets and holdings from code. |
+| Dedupe of advice (7) | **Not built** | Open item 2 in `docs/HANDOFF.md`. |
+| Scheduler (7) | **Not built**; `run.py keepalive` exists | Open item 3. |
+
+Open decisions that remain: market-data upgrade or another provider, news sources for French small caps, signal thresholds, and the scheduler design.
