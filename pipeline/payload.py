@@ -153,8 +153,12 @@ def check_payload(payload, redact_terms=()):
     return problems
 
 
+_URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w.-]+\.(?:com|net|org|io|fr|co|app|xyz|ru|cn)/\S*", re.I)
+
+
 def _clip(s, n):
-    s = " ".join(str(s or "").split())
+    """Collapse whitespace, drop any URL (links come only from config, never from model text), cap length."""
+    s = " ".join(_URL.sub(" ", str(s or "")).split())
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 
@@ -218,15 +222,33 @@ LANGS = {
     },
 }
 _RANK = {"high": 0, "medium": 1, "low": 2}
+DEFAULT_LINK_TEMPLATE = "https://finance.yahoo.com/quote/{ticker}"
 
 
-def render_message(advice, max_chars=1200, lang="en"):
+def build_links(instruments, template=DEFAULT_LINK_TEMPLATE):
+    """ticker -> https URL. Per-instrument `link` overrides the template. Only https is allowed."""
+    from urllib.parse import quote
+    if not str(template).startswith("https://") or "{ticker}" not in template:
+        raise ValueError("link_template must start with https:// and contain {ticker}")
+    out = {}
+    for i in instruments:
+        url = i.get("link") or template.format(ticker=quote(i["ticker"], safe=""))
+        if not url.startswith("https://"):
+            raise ValueError(f"link for {i['ticker']} must be https")
+        out[i["ticker"]] = url
+    return out
+
+
+def render_message(advice, max_chars=1200, lang="en", links=None):
     """Readable Signal text: header, summary, then sections. Restores tickers, never refs.
 
     Sections are filled round-robin by confidence so one kind cannot crowd out the others.
     Whole bullets are dropped when space runs out; nothing is cut mid-sentence.
+    `links` maps ticker -> https URL, built by the caller (never by the model). A bullet and its link
+    are kept or dropped together, and the link sits on its own line so Signal makes it tappable.
     """
     L = LANGS.get(lang, LANGS["en"])
+    links = links or {}
     try:
         day = dt.datetime.fromisoformat(advice["as_of"]).strftime("%d/%m")
     except ValueError:
@@ -240,7 +262,9 @@ def render_message(advice, max_chars=1200, lang="en"):
         name = i["ticker"] or L["portfolio"]
         if i.get("label"):
             name += f" ({i['label']})"
-        return f"• {name}: {i['text']} [{L['conf'][i['confidence']]}]"
+        line = f"• {name}: {i['text']} [{L['conf'][i['confidence']]}]"
+        url = links.get(i["ticker"]) if i["ticker"] else None
+        return line + f"\n  🔗 {url}" if url else line
 
     chosen = {k: [] for k in by_kind}
 

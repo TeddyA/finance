@@ -26,7 +26,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from toolkit import ToolError, load_json, log, run_cli, write_json_atomic  # noqa: E402
-from payload import assign_refs, build_payload, check_payload, render_message, validate_advice  # noqa: E402
+from payload import (DEFAULT_LINK_TEMPLATE, assign_refs, build_links, build_payload, check_payload,  # noqa: E402
+                     render_message, validate_advice)
 from advisors import make_advisor  # noqa: E402
 from notify import make_notifier  # noqa: E402
 
@@ -187,7 +188,11 @@ def run_pipeline(cfg, *, advisor_name=None, notify_name=None, refresh=False, dry
     stages["advise"] = {"adapter": advisor.name, "ideas": len(advice["ideas"]), "problems": problems}
 
     # render and notify
-    msg = render_message(advice, max_chars=cfg.get("message_max_chars", 1200), lang=lang)
+    try:
+        links = build_links(inst, cfg.get("link_template", DEFAULT_LINK_TEMPLATE))
+    except ValueError as e:
+        raise StageError("CONFIG", str(e), "Fix link_template or the instrument link.")
+    msg = render_message(advice, max_chars=cfg.get("message_max_chars", 1600), lang=lang, links=links)
     with open(os.path.join(run_dir, "message.txt"), "w") as f:
         f.write(msg)
     nt_cfg = dict(cfg.get("notify", {}))

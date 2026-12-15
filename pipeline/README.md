@@ -70,6 +70,7 @@ Not yet built: scheduling (twice-daily timer), receiving Signal replies (out of 
 - `payload.compute_signals` adds plain threshold labels (not sentiment, not forecasts) so the model spends tokens explaining, not scanning. Held positions: `high_risk_share`, `deep_drawdown`, `below_ma200`, `leveraged`, `warrant`, `no_market_data`. Watchlist: `negative_corr`, `diversifier`, `pullback_in_uptrend`, `strong_momentum`, `downtrend`.
 - Price metrics (1m and 3m return, drawdown from 52-week high, distance from 200-day average) come from `marketdata.py analyze` (`price_metrics`), in EUR.
 - The Signal message has sections (Opportunities, To review, Watch), filled round-robin by confidence so one kind cannot crowd out the others. Whole bullets are dropped when space runs out.
-- Config: `message_language` (`en` default, `fr` available) and `message_max_chars` (default 1200). The model is asked to write in the same language.
+- Config: `message_language` (`en` default, `fr` available) and `message_max_chars` (default 1600). The model is asked to write in the same language.
 - The candidate universe is the `watch: true` entries of the instruments file (sector, region, gold and bond ETFs on the free plan). Add tickers there.
 - Signal keepalive: see `docs/SIGNAL_SETUP.md` section 5.
+- Links: each bullet with a ticker is followed by a tappable link on its own line. URLs are built by `payload.build_links` from `link_template` (default `https://finance.yahoo.com/quote/{ticker}`, https only, ticker URL-quoted) with an optional per-instrument `link` override. The model never supplies links: any URL in model text is stripped. To point links at another site, set `link_template` or `link` in the local config.

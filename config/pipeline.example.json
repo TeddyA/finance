@@ -13,6 +13,9 @@
     "risk_tolerance": "unset",
     "horizon_years": "unset"
   },
+  "link_template": "https://finance.yahoo.com/quote/{ticker}",
+  "message_language": "en",
+  "message_max_chars": 1600,
   "redact_terms": ["OWNER_SURNAME"],
   "advisor": {"adapter": "fake", "model": "claude-haiku-5-5"},
   "notify": {"adapter": "dryrun", "sender": "+10000000000", "recipient": "+10000000001"}

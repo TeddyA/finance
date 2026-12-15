@@ -120,6 +120,12 @@ class Validation(unittest.TestCase):
         self.assertEqual(adv["ideas"][0]["text"], "correlation -0.33.")
         self.assertEqual(adv["ideas"][1]["text"], "24% of risk.")
 
+    def test_urls_stripped_from_summary_and_flags_too(self):
+        raw = self.good(summary="Read www.evil.test/x and https://a.b/c now", risk_flags=["see evil.com/pay"])
+        adv, _ = P.validate_advice(raw, self.p)
+        self.assertNotIn("evil", adv["summary"])
+        self.assertNotIn("evil", " ".join(adv["risk_flags"]))
+
     def test_non_object_rejected(self):
         adv, _ = P.validate_advice(["x"], self.p)
         self.assertIsNone(adv)
@@ -190,10 +196,57 @@ class Rendering(unittest.TestCase):
         msg = P.render_message(adv, max_chars=560)
         self.assertIn("💡 Opportunities", msg)
 
+    def test_links_on_own_line_after_each_ticker_bullet(self):
+        adv = self.advice([{"kind": "opportunity", "ticker": "XLP", "confidence": "medium", "text": "Diversifier."},
+                           {"kind": "review", "ref": "P1", "confidence": "high", "text": "Deep drawdown."}])
+        links = {"XLP": "https://example.test/q/XLP", "NVDA": "https://example.test/q/NVDA"}
+        msg = P.render_message(adv, links=links)
+        self.assertIn("• XLP (Staples): Diversifier. [medium confidence]\n  🔗 https://example.test/q/XLP", msg)
+        self.assertIn("🔗 https://example.test/q/NVDA", msg)
+
+    def test_no_link_when_unknown_or_portfolio_level(self):
+        adv = self.advice([{"kind": "watch", "ref": "P1", "confidence": "low", "text": "x"}])
+        self.assertNotIn("🔗", P.render_message(adv, links={}))
+        self.assertNotIn("🔗", P.render_message(adv))
+
+    def test_bullet_and_link_dropped_together_when_tight(self):
+        adv = self.advice([{"kind": "opportunity", "ticker": "XLP", "confidence": "high", "text": "a" * 150},
+                           {"kind": "review", "ref": "P1", "confidence": "high", "text": "b" * 150}])
+        links = {"XLP": "https://example.test/q/XLP", "NVDA": "https://example.test/q/NVDA"}
+        msg = P.render_message(adv, max_chars=430, links=links)
+        self.assertLessEqual(len(msg), 430)
+        self.assertEqual(msg.count("•"), msg.count("🔗"))
+
     def test_flags_line(self):
         adv = self.advice([], risk_flags=["concentration", "bêta élevé"])
         self.assertIn("Signaux: concentration · bêta élevé", P.render_message(adv, lang="fr"))
         self.assertIn("Signals: concentration · bêta élevé", P.render_message(adv))
+
+
+class Links(unittest.TestCase):
+    def test_template_and_override(self):
+        inst = [{"ticker": "XLP"}, {"ticker": "BRK/B"}, {"ticker": "ASML", "link": "https://example.test/asml"}]
+        out = P.build_links(inst)
+        self.assertEqual(out["XLP"], "https://finance.yahoo.com/quote/XLP")
+        self.assertEqual(out["BRK/B"], "https://finance.yahoo.com/quote/BRK%2FB")   # quoted, no path injection
+        self.assertEqual(out["ASML"], "https://example.test/asml")
+
+    def test_only_https_and_placeholder_required(self):
+        with self.assertRaises(ValueError):
+            P.build_links([{"ticker": "A"}], "http://x.test/{ticker}")
+        with self.assertRaises(ValueError):
+            P.build_links([{"ticker": "A"}], "https://x.test/static")
+        with self.assertRaises(ValueError):
+            P.build_links([{"ticker": "A", "link": "javascript:alert(1)"}])
+
+    def test_model_cannot_inject_links(self):
+        p = make_payload()
+        adv, _ = P.validate_advice({"overall": "hold", "summary": "s", "ideas": [
+            {"kind": "watch", "ticker": "XLP", "confidence": "low", "text": "see https://evil.test/x now"}]}, p)
+        msg = P.render_message(adv, links={"XLP": "https://finance.yahoo.com/quote/XLP"})
+        self.assertNotIn("evil.test", adv["ideas"][0]["text"])          # URLs in model text are stripped
+        self.assertNotIn("evil.test", msg)
+        self.assertEqual(msg.count("🔗"), 1)                           # only the configured link
 
 
 class Adapters(unittest.TestCase):
