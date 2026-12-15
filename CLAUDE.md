@@ -14,7 +14,7 @@ Internal fork of [azerpas/bourso-api](https://github.com/azerpas/bourso-api), ke
 - **Never `git push`.** The owner pushes. Commit finished work in small, logical commits on `internal`; the owner has asked for that.
 - **Never commit personal or financial data.** No bank balances, holdings, account IDs, credentials, or names/emails in files. `data/` is gitignored; keep it that way.
 - **Never commit to `main`.** `main` is a pure mirror of `upstream/main` and only fast-forwards.
-- **Never rewrite `internal` history** once it has been pushed. Use merges, not rebases.
+- **Never rewrite `internal` history** once it has been pushed. Use merges, not rebases. Only the owner can grant a one-off exception (granted once, on 2026-12-15, to remove a real account label from the first commits).
 
 ## Branches
 
