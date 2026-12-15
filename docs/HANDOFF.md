@@ -77,6 +77,8 @@ Measured with `claude -p --output-format json` on the same real payload (11.7 KB
 
 | **Slim payload and short prompt (current)** | **about 4,000** | **380 to 970 (2 runs)** | **2 to 5 s** | **$0.001 to $0.0013** |
 
+Message format (latest): one header message (about 140 characters) plus one message per idea with its link (about 120 to 140 characters each), so Signal never folds a message behind "read more". Built by `render_messages`; `message_max_chars` is now per message (default 400). Order-like wording (buy, sell, trim, reduce, add) is rejected by `validate_advice` and banned in the prompt.
+
 What the last step changed: positions without a signal are sent as `ref, ticker, weight` only; watchlist items without a signal and the benchmarks block are not sent; count-only news lines are dropped; `amount_eur`, account type, buy return, vol, beta and 1-month return are no longer sent (weights and percentages are enough); compact JSON; a prompt about a third the size; at most 4 ideas of at most 90 characters; confidence and risk flags are no longer requested. The message went from about 1,900 to about 700 characters (no confidence tags, no signals line, shorter footer). That is about 10,000 tokens a day at two runs.
 
 - "Lean" runs from an empty temp folder (so no `CLAUDE.md` or project memory is loaded), replaces the default system prompt with ours, disables tools, slash commands and session files, and asks for JSON so usage is recorded. `--bare` would be leaner still but needs an API key and cannot use a Pro login.
