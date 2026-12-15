@@ -224,21 +224,6 @@ class Rendering(unittest.TestCase):
 
 
 class Links(unittest.TestCase):
-    def test_template_and_override(self):
-        inst = [{"ticker": "XLP"}, {"ticker": "BRK/B"}, {"ticker": "ASML", "link": "https://example.test/asml"}]
-        out = P.build_links(inst)
-        self.assertEqual(out["XLP"], "https://finance.yahoo.com/quote/XLP")
-        self.assertEqual(out["BRK/B"], "https://finance.yahoo.com/quote/BRK%2FB")   # quoted, no path injection
-        self.assertEqual(out["ASML"], "https://example.test/asml")
-
-    def test_only_https_and_placeholder_required(self):
-        with self.assertRaises(ValueError):
-            P.build_links([{"ticker": "A"}], "http://x.test/{ticker}")
-        with self.assertRaises(ValueError):
-            P.build_links([{"ticker": "A"}], "https://x.test/static")
-        with self.assertRaises(ValueError):
-            P.build_links([{"ticker": "A", "link": "javascript:alert(1)"}])
-
     def test_model_cannot_inject_links(self):
         p = make_payload()
         adv, _ = P.validate_advice({"overall": "hold", "summary": "s", "ideas": [

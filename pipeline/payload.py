@@ -225,20 +225,6 @@ _RANK = {"high": 0, "medium": 1, "low": 2}
 DEFAULT_LINK_TEMPLATE = "https://finance.yahoo.com/quote/{ticker}"
 
 
-def build_links(instruments, template=DEFAULT_LINK_TEMPLATE):
-    """ticker -> https URL. Per-instrument `link` overrides the template. Only https is allowed."""
-    from urllib.parse import quote
-    if not str(template).startswith("https://") or "{ticker}" not in template:
-        raise ValueError("link_template must start with https:// and contain {ticker}")
-    out = {}
-    for i in instruments:
-        url = i.get("link") or template.format(ticker=quote(i["ticker"], safe=""))
-        if not url.startswith("https://"):
-            raise ValueError(f"link for {i['ticker']} must be https")
-        out[i["ticker"]] = url
-    return out
-
-
 def render_message(advice, max_chars=1200, lang="en", links=None):
     """Readable Signal text: header, summary, then sections. Restores tickers, never refs.
 

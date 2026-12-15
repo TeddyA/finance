@@ -1,0 +1,7 @@
+{
+  "note": "Synthetic example. Keep your real registry outside the repo: it lists the tickers you follow.",
+  "template": "https://finance.yahoo.com/quote/{ticker}",
+  "links": {
+    "EXAMPLE": "https://finance.yahoo.com/quote/EXAMPLE.PA"
+  }
+}

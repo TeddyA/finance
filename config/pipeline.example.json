@@ -13,7 +13,7 @@
     "risk_tolerance": "unset",
     "horizon_years": "unset"
   },
-  "link_template": "https://finance.yahoo.com/quote/{ticker}",
+  "links_file": "/PATH/OUTSIDE/REPO/links.json",
   "message_language": "en",
   "message_max_chars": 1600,
   "redact_terms": ["OWNER_SURNAME"],
