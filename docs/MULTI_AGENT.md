@@ -45,7 +45,7 @@ Recommendation: option 3. Keep the orchestrator as plain code, keep agents singl
 
 ## Token and cost control
 
-Baseline to beat: the current single call is about 8,300 input and 800 output tokens at low effort (`docs/HANDOFF.md`). A multi-agent version should state its budget against that number before it is built.
+Baseline to beat: the current single call is about 8,300 input and 800 to 3,200 output tokens at low effort (`docs/HANDOFF.md`). A multi-agent version should state its budget against that number before it is built.
 
 - Each agent gets only its slice of the payload, not the whole thing.
 - Cheap model for scanning and extraction, a stronger one only for the critic and the final synthesis.

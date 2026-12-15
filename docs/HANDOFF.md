@@ -73,11 +73,11 @@ Measured with `claude -p --output-format json` on the same real payload (11.7 KB
 |---|---|---|---|---|
 | Original: run from the repo, default Claude Code prompt, tools on | about 30,100 (2 + 17,788 cache write + 12,327 cache read) | 3,818 | 16.5 s | $0.0056 |
 | Lean, default effort | about 8,300 | 4,249 | 17 s | $0.0038 |
-| **Lean, `effort: low` (now the config default)** | **about 8,300** | **about 800** | **about 4 s** | **about $0.0019** |
+| **Lean, `effort: low` (now the config default)** | **about 8,300** | **800 to 3,200 (3 runs: 850, 789, 3,211)** | **4 to 15 s** | **$0.0019 to $0.0031** |
 
 - "Lean" runs from an empty temp folder (so no `CLAUDE.md` or project memory is loaded), replaces the default system prompt with ours, disables tools, slash commands and session files, and asks for JSON so usage is recorded. `--bare` would be leaner still but needs an API key and cannot use a Pro login.
-- Most output at default effort is hidden reasoning, not the answer (the answer is about 600 tokens). `effort: low` removes most of it.
-- Twice a day at low effort is about 17,000 tokens a day, or roughly $0.004 a day at the CLI's notional rate (not a bill on a Pro login; it counts against plan usage).
+- Most output is hidden reasoning, not the answer (the answer is about 600 tokens). `effort: low` usually removes most of it, but not always: one of three low-effort runs still used 3,211 output tokens. Plan on a range, not a fixed number.
+- Twice a day at low effort is about 18,000 to 23,000 tokens a day (input about 8,300 per run plus 800 to 3,200 output), or roughly $0.004 to $0.006 a day at the CLI's notional rate (not a bill on a Pro login; it counts against plan usage).
 - **Quality trade-off at low effort:** one numeric misreading was seen (it read `cash_pct: 0.9` as "90% invested"; the field is now `cash_pct_of_investments` plus an explicit `invested_pct`). Ideas were otherwise grounded. Numeric claims still need an independent check, which is the critic agent in `docs/MULTI_AGENT.md`.
 - Real usage per run is stored in `runs/<id>/status.json` under `stages.advise.usage`.
 
