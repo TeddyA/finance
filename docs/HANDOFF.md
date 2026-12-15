@@ -73,7 +73,11 @@ Measured with `claude -p --output-format json` on the same real payload (11.7 KB
 |---|---|---|---|---|
 | Original: run from the repo, default Claude Code prompt, tools on | about 30,100 (2 + 17,788 cache write + 12,327 cache read) | 3,818 | 16.5 s | $0.0056 |
 | Lean, default effort | about 8,300 | 4,249 | 17 s | $0.0038 |
-| **Lean, `effort: low` (now the config default)** | **about 8,300** | **800 to 3,200 (3 runs: 850, 789, 3,211)** | **4 to 15 s** | **$0.0019 to $0.0031** |
+| Lean, `effort: low`, full payload (11.7 KB) | **about 8,300** | **800 to 3,200 (3 runs: 850, 789, 3,211)** | **4 to 15 s** | **$0.0019 to $0.0031** |
+
+| **Slim payload and short prompt (current)** | **about 4,000** | **380 to 970 (2 runs)** | **2 to 5 s** | **$0.001 to $0.0013** |
+
+What the last step changed: positions without a signal are sent as `ref, ticker, weight` only; watchlist items without a signal and the benchmarks block are not sent; count-only news lines are dropped; `amount_eur`, account type, buy return, vol, beta and 1-month return are no longer sent (weights and percentages are enough); compact JSON; a prompt about a third the size; at most 4 ideas of at most 90 characters; confidence and risk flags are no longer requested. The message went from about 1,900 to about 700 characters (no confidence tags, no signals line, shorter footer). That is about 10,000 tokens a day at two runs.
 
 - "Lean" runs from an empty temp folder (so no `CLAUDE.md` or project memory is loaded), replaces the default system prompt with ours, disables tools, slash commands and session files, and asks for JSON so usage is recorded. `--bare` would be leaner still but needs an API key and cannot use a Pro login.
 - Most output is hidden reasoning, not the answer (the answer is about 600 tokens). `effort: low` usually removes most of it, but not always: one of three low-effort runs still used 3,211 output tokens. Plan on a range, not a fixed number.
