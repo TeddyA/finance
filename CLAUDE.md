@@ -4,7 +4,7 @@ Internal fork of [azerpas/bourso-api](https://github.com/azerpas/bourso-api), ke
 
 ## Hard constraints
 
-- **Never `git push`.** The owner pushes. Commit only when asked.
+- **Never `git push`.** The owner pushes. Commit finished work in small, logical commits on `internal`; the owner has asked for that.
 - **Never commit personal or financial data.** No bank balances, holdings, account IDs, credentials, or names/emails in files. `data/` is gitignored; keep it that way.
 - **Never commit to `main`.** `main` is a pure mirror of `upstream/main` and only fast-forwards.
 - **Never rewrite `internal` history** once it has been pushed. Use merges, not rebases.
