@@ -5,3 +5,9 @@
 
 /target
 data/
+
+# pipeline: local data, caches and secrets
+market-cache/
+__pycache__/
+*.local.json
+*.key

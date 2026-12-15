@@ -1,0 +1,11 @@
+{
+  "note": "Synthetic example. Copy to a private path OUTSIDE the repo and edit; never commit real holdings.",
+  "instruments": [
+    {"bank_symbol": "AAPL", "ticker": "AAPL", "currency": "USD"},
+    {"bank_symbol": "1rPEXAMPLE", "ticker": "EXAMPLE", "mic": "XPAR", "currency": "EUR", "proxy_for": "optional: US proxy when the paid plan is not available"},
+    {"bank_symbol": "1rPNOFEED", "ticker": "NOFEED", "currency": "EUR", "skip": true, "skip_reason": "no data feed"}
+  ],
+  "benchmarks": [
+    {"ticker": "SPY", "currency": "USD", "label": "S&P 500 (ETF)"}
+  ]
+}
