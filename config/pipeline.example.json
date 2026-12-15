@@ -1,0 +1,19 @@
+{
+  "note": "Synthetic example. Copy to ~/.config/bourso-pipeline/pipeline.local.json and point paths at your private files. Never commit the local file.",
+  "instruments": "/PATH/OUTSIDE/REPO/instruments.json",
+  "portfolio": "/PATH/OUTSIDE/REPO/data/portfolio.json",
+  "market_cache": "/PATH/OUTSIDE/REPO/market-cache",
+  "news_cache": "/PATH/OUTSIDE/REPO/news-cache",
+  "feeds": "config/feeds.json",
+  "runs_dir": "/PATH/OUTSIDE/REPO/runs",
+  "profile": {
+    "goal": "maximise long-term return",
+    "style": "hold positions until the thesis changes",
+    "new_money": "none planned",
+    "risk_tolerance": "unset",
+    "horizon_years": "unset"
+  },
+  "redact_terms": ["OWNER_SURNAME"],
+  "advisor": {"adapter": "fake", "model": "claude-haiku-5-5"},
+  "notify": {"adapter": "dryrun", "sender": "+10000000000", "recipient": "+10000000001"}
+}

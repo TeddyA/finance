@@ -1,0 +1,97 @@
+"""Advisor adapters. Each takes the payload and returns the raw model output (a dict).
+
+The rest of the pipeline only sees `advise(payload, profile) -> dict`. Swapping the model is a
+config change. `fake` is deterministic and makes no network call, for dry runs and tests.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+
+PROMPT_VERSION = "advisor_v2"
+PROMPT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts", PROMPT_VERSION + ".md")
+
+
+class FakeAdvisor:
+    """Rule-based stand-in (no network). Reads the deterministic signals and writes short French ideas."""
+    name = "fake"
+
+    def advise(self, payload, profile=None):
+        pos, watch = payload["positions"], payload["watchlist"]
+        ideas = []
+        for p in sorted(pos, key=lambda p: p.get("risk_share_pct") or 0, reverse=True)[:2]:
+            if "high_risk_share" in p["signals"]:
+                ideas.append({"kind": "review", "ref": p["ref"], "ticker": None, "confidence": "high",
+                              "text": f"{p['risk_share_pct']}% of portfolio risk from {p['weight_pct']}% of weight. "
+                                      f"Worth reviewing whether the thesis still holds."})
+        for p in sorted(pos, key=lambda p: p["dd_52w_pct"] if p.get("dd_52w_pct") is not None else 0):
+            if len(ideas) >= 3:
+                break
+            if "leveraged" in p["signals"]:
+                ideas.append({"kind": "review", "ref": p["ref"], "ticker": None, "confidence": "high",
+                              "text": "Leveraged product with daily reset: multi-week performance drifts from the index."})
+            elif "deep_drawdown" in p["signals"]:
+                ideas.append({"kind": "review", "ref": p["ref"], "ticker": None, "confidence": "medium",
+                              "text": f"{abs(p['dd_52w_pct'])}% below its 52-week high. Worth reviewing whether the original thesis holds."})
+        good = ("negative_corr", "diversifier", "pullback_in_uptrend", "strong_momentum")
+        cand = [w for w in watch if any(s in good for s in w["signals"])]
+        cand.sort(key=lambda w: -sum(s in good for s in w["signals"]))
+        for w in cand[:3]:
+            why = []
+            if "negative_corr" in w["signals"] or "diversifier" in w["signals"]:
+                why.append(f"correlation {w['corr_to_portfolio']} with the portfolio")
+            if "pullback_in_uptrend" in w["signals"]:
+                why.append(f"pullback of {abs(w['dd_52w_pct'])}% inside an uptrend")
+            if "strong_momentum" in w["signals"]:
+                why.append(f"{w['ret_3m_pct']}% over 3 months, above its 200-day average")
+            ideas.append({"kind": "opportunity", "ref": None, "ticker": w["ticker"], "confidence": "low",
+                          "text": "; ".join(why).capitalize() + ". Could complement a concentrated portfolio."})
+        top = max((p.get("risk_share_pct") or 0 for p in pos), default=0)
+        n = len(cand)
+        return {"overall": "review" if top >= 20 else "hold",
+                "summary": f"Beta {payload['portfolio']['beta_spy']} vs S&P 500, volatility {payload['portfolio']['annual_vol_pct']}%. "
+                           f"Top 3 holdings carry {payload['portfolio']['top3_risk_share_pct']}% of risk. "
+                           f"{n} diversification or trend candidate(s) flagged.",
+                "ideas": ideas[:6],
+                "risk_flags": ["concentration"] if top >= 20 else []}
+
+
+class ClaudeCliAdvisor:
+    """Runs `claude -p` (Claude Code, non-interactive). Uses the local Claude login; no API key here."""
+    name = "claude_cli"
+
+    def __init__(self, model=None, timeout=240, language="English"):
+        self.model, self.timeout, self.language = model, timeout, language
+
+    def build_prompt(self, payload, profile):
+        with open(PROMPT_PATH) as f:
+            system = f.read()
+        return system + f"\n\nWrite every text field in {self.language}.\n\nINPUT:\n" + json.dumps({"profile": profile, **{k: v for k, v in payload.items() if k != "profile"}},
+                                                    ensure_ascii=False)
+
+    def advise(self, payload, profile=None):
+        if not shutil.which("claude"):
+            raise RuntimeError("claude CLI not found on PATH")
+        cmd = ["claude", "-p"]
+        if self.model:
+            cmd += ["--model", self.model]
+        out = subprocess.run(cmd, input=self.build_prompt(payload, profile), capture_output=True,
+                             text=True, timeout=self.timeout)
+        if out.returncode != 0:
+            raise RuntimeError(f"claude -p exited {out.returncode}: {out.stderr[:200]}")
+        m = re.search(r"\{.*\}", out.stdout, re.S)
+        if not m:
+            raise ValueError("no JSON object in model output")
+        return json.loads(m.group(0))
+
+
+def make_advisor(cfg):
+    kind = (cfg or {}).get("adapter", "fake")
+    if kind == "fake":
+        return FakeAdvisor()
+    if kind == "claude_cli":
+        return ClaudeCliAdvisor(model=cfg.get("model"), language=cfg.get("language", "English"))
+    raise ValueError(f"unknown advisor adapter: {kind}")

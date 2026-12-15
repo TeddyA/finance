@@ -1,0 +1,282 @@
+"""Offline tests for payload privacy, advice validation, rendering and advisor/notifier adapters."""
+import copy
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import payload as P  # noqa: E402
+from advisors import FakeAdvisor  # noqa: E402
+from notify import DryRunNotifier  # noqa: E402
+
+
+def sample_inputs():
+    positions = [
+        {"ticker": "NVDA", "account": "CTO", "value_eur": 21811.76, "weight_pct": 17.2,
+         "return_since_buy_pct": -9.35, "day_pct": 1.56, "ref": "P1"},
+        {"ticker": "ASML", "account": "PEA", "value_eur": 23081.2, "weight_pct": 18.2,
+         "return_since_buy_pct": 24.83, "day_pct": 2.51, "ref": "P2"},
+    ]
+    analysis = {"annualized_vol": {"NVDA": 0.52, "ASML": 0.50, "XLP": 0.14, "SPY": 0.15},
+                "beta": {"SPY": {"NVDA": 2.5, "ASML": 2.0, "XLP": 0.6}},
+                "risk_contribution_pct": {"NVDA": 21, "ASML": 24},
+                "watchlist_corr_to_portfolio": {"XLP": -0.33, "SPY": 0.82},
+                "portfolio": {"annualized_vol": 0.384, "beta": {"SPY": 2.09}},
+                "skipped_tickers": ["SAF"],
+                "price_metrics": {"NVDA": {"ret_1m": -0.05, "ret_3m": 0.02, "dd_52w": -0.28, "vs_ma200": -0.03},
+                                  "ASML": {"ret_1m": 0.03, "ret_3m": 0.12, "dd_52w": -0.02, "vs_ma200": 0.10},
+                                  "XLP": {"ret_1m": -0.02, "ret_3m": 0.06, "dd_52w": -0.08, "vs_ma200": 0.04}}}
+    digest = {"llm_text": "NEWS DIGEST\n- [NVDA] headline (src, 2h)", "instruments_without_news": []}
+    return positions, analysis, digest
+
+
+def make_payload(**kw):
+    positions, analysis, digest = sample_inputs()
+    args = dict(as_of="2026-12-15T09:05:00+00:00", profile={"goal": "long-term"}, positions=positions,
+                analysis=analysis, digest=digest, cash_pct=0.9, benchmarks=["SPY"],
+                watch_labels={"XLP": "Staples"}, watch_tickers={"XLP"}, unlisted=1)
+    args.update(kw)
+    return P.build_payload(**args)
+
+
+class Privacy(unittest.TestCase):
+    def test_payload_has_no_totals_or_identifiers(self):
+        p = make_payload()
+        text = json.dumps(p)
+        for bad in ("net_worth", "customer", "bank_symbol", "quantity", "avg_buy", "value_eur", "IBAN"):
+            self.assertNotIn(bad, text)
+        self.assertEqual(P.check_payload(p, ["OWNERSURNAME"]), [])
+
+    def test_amounts_rounded_to_100(self):
+        p = make_payload()
+        self.assertEqual(p["positions"][0]["amount_eur"] % 100, 0)
+        self.assertEqual(p["positions"][1]["amount_eur"], 23100)
+
+    def test_positions_sorted_by_ref_not_size(self):
+        p = make_payload()
+        self.assertEqual([x["ref"] for x in p["positions"]], ["P1", "P2"])
+
+    def test_watchlist_excludes_benchmarks(self):
+        p = make_payload()
+        self.assertEqual([w["ticker"] for w in p["watchlist"]], ["XLP"])
+
+    def test_check_blocks_iban_hex_and_redacted_terms(self):
+        p = make_payload()
+        p["news"] = "transfer to FR76 3000 6000 0112 3456 7890 189"
+        self.assertIn("iban-like string", P.check_payload(p))
+        p = make_payload()
+        p["news"] = "id 0123456789abcdef0123456789abcdef"
+        self.assertIn("32-hex identifier", P.check_payload(p))
+        p = make_payload()
+        p["news"] = "portfolio of OWNERSURNAME"
+        self.assertIn("redacted term present", P.check_payload(p, ["OWNERSURNAME"]))
+
+    def test_check_blocks_forbidden_field_names(self):
+        p = make_payload()
+        p["positions"][0]["quantity"] = 188
+        self.assertTrue(any("quantity" in x for x in P.check_payload(p)))
+
+
+class Validation(unittest.TestCase):
+    def setUp(self):
+        self.p = make_payload()
+
+    def good(self, **kw):
+        raw = {"overall": "review", "summary": "Concentrated.", "risk_flags": ["concentration"],
+               "ideas": [{"kind": "review", "ref": "P2", "ticker": None, "confidence": "medium", "text": "Trim?"},
+                         {"kind": "opportunity", "ref": None, "ticker": "XLP", "confidence": "low", "text": "Diversifier."}]}
+        raw.update(kw)
+        return raw
+
+    def test_valid_advice_maps_refs_to_tickers(self):
+        adv, problems = P.validate_advice(self.good(), self.p)
+        self.assertEqual(problems, [])
+        self.assertEqual(adv["ideas"][0]["ticker"], "ASML")
+        self.assertEqual(adv["disclaimer"], P.DISCLAIMER)
+
+    def test_unknown_ref_or_ticker_dropped(self):
+        raw = self.good(ideas=[{"kind": "review", "ref": "P9", "confidence": "low", "text": "x"},
+                               {"kind": "watch", "ticker": "NOPE", "confidence": "low", "text": "x"}])
+        adv, problems = P.validate_advice(raw, self.p)
+        self.assertEqual(adv["ideas"], [])
+        self.assertEqual(len(problems), 2)
+
+    def test_bad_overall_rejected(self):
+        adv, problems = P.validate_advice(self.good(overall="buy now"), self.p)
+        self.assertIsNone(adv)
+
+    def test_text_capped_and_ideas_capped(self):
+        ideas = [{"kind": "watch", "ticker": "XLP", "confidence": "low", "text": "y" * 500} for _ in range(7)]
+        adv, problems = P.validate_advice(self.good(ideas=ideas), self.p)
+        self.assertEqual(len(adv["ideas"]), 6)
+        self.assertLessEqual(len(adv["ideas"][0]["text"]), 220)
+
+    def test_leading_ticker_stripped_from_text(self):
+        raw = self.good(ideas=[{"kind": "opportunity", "ticker": "XLP", "confidence": "low", "text": "XLP: correlation -0.33."},
+                               {"kind": "review", "ref": "P2", "confidence": "low", "text": "ASML - 24% of risk."}])
+        adv, _ = P.validate_advice(raw, self.p)
+        self.assertEqual(adv["ideas"][0]["text"], "correlation -0.33.")
+        self.assertEqual(adv["ideas"][1]["text"], "24% of risk.")
+
+    def test_non_object_rejected(self):
+        adv, _ = P.validate_advice(["x"], self.p)
+        self.assertIsNone(adv)
+
+
+class Signals(unittest.TestCase):
+    def test_held_signals(self):
+        s = P.compute_signals({"dd_52w": -0.28, "vs_ma200": -0.03}, risk_share=21, flags=["leveraged"], held=True)
+        self.assertEqual(set(s), {"leveraged", "deep_drawdown", "below_ma200", "high_risk_share"})
+
+    def test_watch_signals(self):
+        s = P.compute_signals({"vs_ma200": 0.04, "dd_52w": -0.08, "ret_1m": -0.02, "ret_3m": 0.12}, corr=-0.3)
+        self.assertEqual(set(s), {"negative_corr", "pullback_in_uptrend", "strong_momentum"})
+        self.assertIn("diversifier", P.compute_signals({}, corr=0.1))
+        self.assertEqual(P.compute_signals({}, corr=0.8), [])
+
+    def test_no_data_flagged(self):
+        self.assertEqual(P.compute_signals(None, has_data=False, held=True), ["no_market_data"])
+
+    def test_payload_carries_metrics_and_signals(self):
+        p = make_payload()
+        nv = [x for x in p["positions"] if x["ticker"] == "NVDA"][0]
+        self.assertEqual(nv["dd_52w_pct"], -28.0)
+        self.assertIn("deep_drawdown", nv["signals"])
+        xlp = p["watchlist"][0]
+        self.assertIn("diversifier", xlp["signals"]) if xlp["corr_to_portfolio"] > -0.2 else self.assertIn("negative_corr", xlp["signals"])
+
+
+class Rendering(unittest.TestCase):
+    def advice(self, ideas, **kw):
+        p = make_payload()
+        raw = {"overall": "review", "summary": "Portefeuille concentré.", "risk_flags": [], "ideas": ideas}
+        raw.update(kw)
+        adv, _ = P.validate_advice(raw, p)
+        return adv
+
+    def test_english_is_default(self):
+        adv = self.advice([{"kind": "opportunity", "ticker": "XLP", "confidence": "medium", "text": "Negative correlation."}])
+        msg = P.render_message(adv)
+        for needle in ("💡 Opportunities", "XLP (Staples)", "REVIEW", "not financial advice", "medium confidence"):
+            self.assertIn(needle, msg)
+
+    def test_sections_in_french_with_tickers(self):
+        adv = self.advice([
+            {"kind": "opportunity", "ticker": "XLP", "confidence": "medium", "text": "Corrélation négative."},
+            {"kind": "review", "ref": "P1", "confidence": "high", "text": "28 % sous son plus haut."},
+            {"kind": "watch", "ref": "P2", "confidence": "low", "text": "À suivre."}])
+        msg = P.render_message(adv, lang="fr")
+        for needle in ("💡 Opportunités", "⚠️ À examiner", "👀 À surveiller", "NVDA", "XLP (Staples)", "À EXAMINER",
+                       "pas un conseil financier"):
+            self.assertIn(needle, msg)
+        self.assertNotIn("P1", msg)
+        self.assertLess(msg.index("💡"), msg.index("⚠️"))
+
+    def test_respects_limit_and_never_cuts_mid_bullet(self):
+        adv = self.advice([{"kind": k, "ref": "P1", "confidence": "high", "text": "z" * 200}
+                           for k in ("review", "opportunity", "watch", "review", "opportunity")])
+        msg = P.render_message(adv, max_chars=700)
+        self.assertLessEqual(len(msg), 700)
+        for line in msg.splitlines():
+            if line.startswith("•"):
+                self.assertTrue(line.rstrip().endswith("]"))
+
+    def test_every_section_gets_a_slot_when_space_is_tight(self):
+        adv = self.advice([{"kind": "review", "ref": "P1", "confidence": "high", "text": "r" * 200},
+                           {"kind": "review", "ref": "P2", "confidence": "high", "text": "s" * 200},
+                           {"kind": "opportunity", "ticker": "XLP", "confidence": "low", "text": "o" * 100}])
+        msg = P.render_message(adv, max_chars=560)
+        self.assertIn("💡 Opportunities", msg)
+
+    def test_flags_line(self):
+        adv = self.advice([], risk_flags=["concentration", "bêta élevé"])
+        self.assertIn("Signaux: concentration · bêta élevé", P.render_message(adv, lang="fr"))
+        self.assertIn("Signals: concentration · bêta élevé", P.render_message(adv))
+
+
+class Adapters(unittest.TestCase):
+    def test_fake_advisor_output_validates(self):
+        p = make_payload()
+        raw = FakeAdvisor().advise(p, {})
+        adv, problems = P.validate_advice(raw, p)
+        self.assertIsNotNone(adv)
+        self.assertEqual(problems, [])
+        kinds = {i["kind"] for i in adv["ideas"]}
+        self.assertIn("review", kinds)
+
+    def test_dryrun_notifier_writes_outbox(self):
+        with tempfile.TemporaryDirectory() as d:
+            res = DryRunNotifier(d).send("hello", {"run": 1})
+            self.assertFalse(res["sent"])
+            with open(res["path"]) as f:
+                self.assertEqual(json.load(f)["text"], "hello")
+
+
+class SignalNotifierTests(unittest.TestCase):
+    def test_needs_sender_and_recipient(self):
+        from notify import SignalNotifier
+        with self.assertRaises(ValueError):
+            SignalNotifier("", "+1")
+
+    def test_message_via_stdin_not_argv(self):
+        import notify
+        from unittest import mock
+        calls = {}
+
+        def fake_run(cmd, **kw):
+            calls["cmd"], calls["input"] = cmd, kw.get("input")
+            return mock.Mock(returncode=0, stderr="")
+        n = notify.SignalNotifier("+10000000000", "+10000000001", binary="sh")
+        with mock.patch.object(notify.subprocess, "run", fake_run):
+            res = n.send("secret text")
+        self.assertTrue(res["sent"])
+        self.assertNotIn("secret text", calls["cmd"])
+        self.assertEqual(calls["input"], "secret text")
+        self.assertIn("--message-from-stdin", calls["cmd"])
+
+
+class Keepalive(unittest.TestCase):
+    def cfg(self, d):
+        return {"runs_dir": d, "notify": {"keepalive_hours": 20}}
+
+    def test_runs_when_due_then_skips(self):
+        import run
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            n = mock.Mock(); n.name = "signal"; n.receive.return_value = {"received_lines": 0}
+            self.assertTrue(run.keepalive_if_due(self.cfg(d), n)["ok"])
+            self.assertIn("skipped", run.keepalive_if_due(self.cfg(d), n))
+            self.assertEqual(n.receive.call_count, 1)
+            self.assertTrue(run.keepalive_if_due(self.cfg(d), n, force=True)["ok"])
+            self.assertEqual(n.receive.call_count, 2)
+
+    def test_not_signal_is_skipped(self):
+        import run
+        from unittest import mock
+        n = mock.Mock(); n.name = "dryrun"
+        self.assertIn("skipped", run.keepalive_if_due({"runs_dir": "/nonexistent"}, n))
+        n.receive.assert_not_called()
+
+    def test_failure_reported_not_raised_and_not_recorded(self):
+        import run
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            n = mock.Mock(); n.name = "signal"; n.receive.side_effect = RuntimeError("signal-cli receive failed (exit 1)")
+            res = run.keepalive_if_due(self.cfg(d), n)
+            self.assertFalse(res["ok"])
+            self.assertFalse(os.path.exists(os.path.join(d, "_signal_keepalive.json")))
+
+    def test_receive_discards_content(self):
+        import notify
+        from unittest import mock
+        n = notify.SignalNotifier("+10000000000", "+10000000001", binary="sh")
+        fake = mock.Mock(returncode=0, stdout="from +33...: secret reply\nline2\n", stderr="")
+        with mock.patch.object(notify.subprocess, "run", return_value=fake):
+            res = n.receive()
+        self.assertEqual(res, {"received_lines": 2})            # only a count, never the text
+
+
+if __name__ == "__main__":
+    unittest.main()
